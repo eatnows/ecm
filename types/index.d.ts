@@ -12,6 +12,8 @@ declare module 'claude-code' {
       bubbles: Shaped<boolean>
       // When the copy icons show: 'hover', 'always' or 'off'; also kept in $.store.
       copy: Shaped<string>
+      // The character of the copy icon (one or two cells); also kept in $.store as copyGlyph.
+      copyGlyph: Shaped<string>
     }
   }
 }

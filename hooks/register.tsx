@@ -3,6 +3,14 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Shown } from '../types'
 
+// The copy icon's default glyph. ⧉ (U+29C9) is in neither JetBrains Mono (Ghostty's default
+// font) nor Menlo, so the terminal draws it from a fallback font whose glyph can be wider than
+// a cell. Under the pointer the terminal inverts the icon's block, and a block of one cell
+// cut it off. So the label has room to spare (see `iconLabel`): spaces after the glyph take
+// whatever spills to the right, in the same inverted colour. The glyph can be changed with
+// /ecm copy glyph, for a terminal font that draws another one better.
+const DEFAULT_COPY_GLYPH = '⧉'
+
 const shown = atom({ plugin: 'ecm', key: 'shown' } as const, null, {
   shape: 'shown-3',
 })
@@ -26,6 +34,10 @@ const COPY_MODES: readonly string[] = ['hover', 'always', 'off']
 const copyIcons = atom({ plugin: 'ecm', key: 'copy' } as const, 'hover', {
   shape: 'copy-2',
 })
+// The glyph of the copy icon, one character; also kept in $.store (key `copyGlyph`).
+const copyGlyph = atom({ plugin: 'ecm', key: 'copyGlyph' } as const, DEFAULT_COPY_GLYPH, {
+  shape: 'glyph-1',
+})
 const folded = atom({ plugin: 'ecm', key: 'folded' } as const, {}, {
   shape: 'folded-1',
 })
@@ -40,14 +52,6 @@ const CELL_H = 16
 // Fallback sizes (longest side) when a converted PNG is still over MAX_BYTES.
 const SIZES = [1600, 1000, 600]
 // An absolute or ~ path to a picture; not the tail of a URL.
-// The copy icon: ◫ (U+25EB), a plain one-cell symbol, with a space on each side. It is a
-// glyph the terminal's own font has (JetBrains Mono, Ghostty's default, and Menlo both
-// draw it, advance 600 of 600 units with its ink inside the cell), so no fallback font
-// is involved. The first icon, ⧉ (U+29C9), is in neither: it fell back to a font whose
-// glyph is wider than a cell and, under the pointer, where the terminal inverts the
-// icon's block, it was cut off. The spaces make that block three cells (room to spare,
-// and a bigger target to press) and leave the colour to `dimColor`.
-const COPY_ICON = ' ◫ '
 // Equal width, so the engine's own `❯` and `⏺` marks line up under each other.
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
@@ -96,6 +100,7 @@ const pictureRows = (
   columns: number,
   maxRows: number,
   mode: CopyMode,
+  iconText: string,
 ) =>
   items.map(({ key, pic, path, hotkey, copyHotkey }) => {
     const isOpen = !isFolded(rec, key)
@@ -107,7 +112,7 @@ const pictureRows = (
     const keys = hotkey === undefined ? {} : { hotkey }
     const copyKeys = copyHotkey === undefined ? {} : { hotkey: copyHotkey }
     // The icon alone: where it sits (by a message, a code block, a picture) says what it copies.
-    const copyLabel = COPY_ICON
+    const copyLabel = iconText
     const copyButton = (
       <Button
         key={`copy-image:${key}`}
@@ -384,6 +389,39 @@ const bubbleWidth = (text: string, cap: number) =>
 
 const copyMode = async ($: Call): Promise<CopyMode> => (await read($, copyIcons)) as CopyMode
 
+// One character the icon can be: a single code point, not a control or a blank, and one or two
+// cells wide. (A combining mark, a joiner or a zero-width space is no cell at all.)
+const isGlyph = (text: string) => {
+  const chars = Array.from(text)
+  if (chars.length !== 1) return false
+  const c = chars[0]!.codePointAt(0)!
+  if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || /\s/.test(chars[0]!)) return false
+  const width = cells(chars[0]!)
+
+  return width === 1 || width === 2
+}
+
+// The icon's label: the glyph with room around it. The terminal inverts exactly the cells the
+// label takes when the pointer is on it. A one-cell glyph may be drawn much wider than its cell
+// by a fallback font (a user saw ⧉ run into its neighbour even with three blanks between), so
+// it gets one space before and three after, a block of five, and what spills to the right lands
+// on an inverted space. It sits one cell in from the block's left edge, so it only ever spills
+// rightwards. A two-cell glyph already fills its block: one space each side.
+// (Padding has to be real spaces: a variation selector, U+FE0E or U+FE0F, leaves the width at
+// one cell, and a hair or thin space, U+200A or U+2009, is counted as a whole cell.)
+const labelFor = (glyph: string) => (cells(glyph) === 1 ? ` ${glyph}   ` : ` ${glyph} `)
+
+const iconLabel = async ($: Call) => {
+  const glyph = (await read($, copyGlyph)) as string
+
+  return labelFor(isGlyph(glyph) ? glyph : DEFAULT_COPY_GLYPH)
+}
+
+const setCopyGlyph = async ($: Call, glyph: string) => {
+  await update($, copyGlyph, () => glyph)
+  await $.store.set('copyGlyph', glyph)
+}
+
 const setCopyMode = async ($: Call, mode: CopyMode) => {
   await update($, copyIcons, () => mode)
   await $.store.set('copy', mode)
@@ -404,11 +442,13 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ecm',
       description: 'ecm mods: fold | unfold pictures, labels, bubbles, copy',
-      argumentHint: 'fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|last|code [n]|image',
+      argumentHint: 'fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
     if ((await $.store.get('bubbles').catch(() => undefined)) === true) await update($, bubbles, () => true)
+    const savedGlyph = await $.store.get('copyGlyph').catch(() => undefined)
+    if (typeof savedGlyph === 'string' && isGlyph(savedGlyph)) await update($, copyGlyph, () => savedGlyph)
     const savedCopy = await $.store.get('copy').catch(() => undefined)
     if (typeof savedCopy === 'string' && COPY_MODES.includes(savedCopy)) await update($, copyIcons, () => savedCopy)
     await herdrHint($)
@@ -443,6 +483,16 @@ export const register: Register = on => {
 
         return say(`copy icons ${wanted}`)
       }
+      // /ecm copy glyph [character | reset]: which character the icon is.
+      if (rest === 'glyph') {
+        const current = (await read($, copyGlyph)) as string
+        if (third === undefined) return say(`copy glyph is ${current}: /ecm copy glyph <one character> | reset`)
+        const wanted = third === 'reset' ? DEFAULT_COPY_GLYPH : third
+        if (!isGlyph(wanted)) return say('copy glyph needs exactly one visible character, one or two cells wide: /ecm copy glyph ⧉')
+        await setCopyGlyph($, wanted)
+
+        return say(`copy glyph ${wanted}`)
+      }
       if (rest === 'last') {
         const text = await lastReply($)
 
@@ -473,7 +523,7 @@ export const register: Register = on => {
     if (word === 'bubbles') return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'} (/ecm bubbles on|off)`)
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|last|code [n]|image')
+    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image')
   })
 
   // Manual: /img <path> pins a picture above the prompt, /img off hides it.
@@ -522,7 +572,7 @@ export const register: Register = on => {
     const { Box, Button } = ui
     const rec = await read($, folded)
     // The fold line and the hide button take one row between them.
-    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path, hotkey: 'f', copyHotkey: 'c' }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1), (await copyMode($)) === 'off' ? 'off' : 'always')
+    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path, hotkey: 'f', copyHotkey: 'c' }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1), (await copyMode($)) === 'off' ? 'off' : 'always', await iconLabel($))
 
     return (
       <Box flexDirection="column">
@@ -545,7 +595,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pictureRows($, $.ui.resolve(e), rec, [item], (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($))}
+        {pictureRows($, $.ui.resolve(e), rec, [item], (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($), await iconLabel($))}
       </Box>
     )
   })
@@ -569,7 +619,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($))}
+        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($), await iconLabel($))}
       </Box>
     )
   })
@@ -594,7 +644,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($))}
+        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($), await iconLabel($))}
       </Box>
     )
   })
@@ -630,6 +680,7 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const text = e.props.text
+    const label = await iconLabel($)
     // A bubble ends at the right edge, so its icon sits under its right corner; a plain row, under its start.
     const isBubble = (await read($, bubbles)) && (e.viewport?.columns ?? 100) >= MIN_BUBBLE_COLUMNS
 
@@ -637,7 +688,7 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, isBubble ? { right: 2 } : { left: 2 }, (
-          <Button key={`copy:${e.requestId}`} label={COPY_ICON} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
+          <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
         ))}
       </Box>
     )
@@ -650,12 +701,13 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const text = e.props.text
+    const label = await iconLabel($)
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, { left: 2 }, (
-          <Button key={`copy:${e.requestId}`} label={COPY_ICON} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
+          <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
         ))}
       </Box>
     )
@@ -670,12 +722,13 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const source = e.props.source
+    const label = await iconLabel($)
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, { left: 2 }, (
-          <Button key={`copycode:${e.requestId}`} label={COPY_ICON} plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
+          <Button key={`copycode:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
         ))}
       </Box>
     )

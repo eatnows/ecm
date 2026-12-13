@@ -625,9 +625,9 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   let ui = await mount(replyRow('hi'))
   let icon = await iconOf(ui, 'copy:m1')
   expect(icon.hasButton).toBe(true)
-  // A one-cell symbol the main font draws itself, with a space on each side: the block the terminal
-  // inverts under the pointer is three cells wide.
-  expect(icon.label).toBe(' ◫ ')
+  // ⧉ is a one-cell glyph that a fallback font draws wide: one space before and three after, so the block
+  // the terminal inverts under the pointer is five cells and what spills to the right lands on it.
+  expect(icon.label).toBe(' ⧉   ')
   expect(icon.display).toBe('none')
   expect(icon.place?.position).toBe('absolute')
   // Below the message, on a row of its own: the bottom of the box, two cells in from the left. Nothing covered.
@@ -722,7 +722,7 @@ test('a code block has its own copy icon', async ($, on) => {
 
   let ui = await mount(codeRow('const a = 1\nconst b = 2'))
   const icon = await iconOf(ui, 'copycode:cb1')
-  expect(icon.label).toBe(' ◫ ')
+  expect(icon.label).toBe(' ⧉   ')
   expect(icon.display).toBe('none')
   // Under the block, on its own reserved row: it never covers the code or a bubble's border.
   expect(icon.place?.bottom).toBe(0)
@@ -822,7 +822,7 @@ test('a picture\'s copy icon: beside the fold line on hover; macOS only; cleans 
   const ui = (await $.ui.mount(RESULT as never)) as unknown as Mounted
   const icon = await iconOf(ui, 'copy-image:r:toolu_f')
   expect(icon.hasButton).toBe(true)
-  expect(icon.label).toBe(' ◫ ')
+  expect(icon.label).toBe(' ⧉   ')
   expect(icon.display).toBe('none') // hover is the default
   await ui.press({ key: 'copy-image:r:toolu_f' })
   expect(w.toasts.at(-1)).toBe('could not copy image: copying an image needs macOS')
@@ -840,4 +840,66 @@ test('a picture\'s copy icon: beside the fold line on hover; macOS only; cleans 
   const off = (await $.ui.mount(RESULT as never)) as unknown as Mounted
   expect((await iconOf(off, 'copy-image:r:toolu_f')).hasButton).toBe(false)
   await off.unmount()
+})
+
+test('the icon glyph: ⧉ by default, one or two cells, kept across sessions, bad input refused', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
+  const label = async () => {
+    const ui = await mount(replyRow('hi'))
+    const found = (await iconOf(ui, 'copy:m1')).label
+    await ui.unmount()
+
+    return found
+  }
+
+  // The default, with the padding a one-cell glyph gets (1 before, 3 after).
+  expect(await label()).toBe(' ⧉   ')
+  expect((await runEcm($, 'copy glyph')).text).toBe('copy glyph is ⧉: /ecm copy glyph <one character> | reset')
+
+  // A two-cell glyph (East Asian Wide, ⿻) fills its block already: one space each side.
+  expect((await runEcm($, 'copy glyph ⿻')).text).toBe('copy glyph ⿻')
+  expect(w.store.copyGlyph).toBe('⿻') // kept across sessions
+  expect(await label()).toBe(' ⿻ ')
+  // Another one-cell glyph gets the one-cell padding; an emoji counts as two.
+  await runEcm($, 'copy glyph ◫')
+  expect(await label()).toBe(' ◫   ')
+  await runEcm($, 'copy glyph 📋')
+  expect(await label()).toBe(' 📋 ')
+
+  // Refused, and the glyph stays as it was: two characters, none, a combining mark's sequence, a joiner
+  // sequence, a control, a zero-width space, an ideographic space.
+  const bad = ['ab', 'é', '👨‍👩', '\u0007', '​', '⧉⧉']
+  for (const glyph of bad) {
+    const said = (await runEcm($, `copy glyph ${glyph}`)).text
+    expect([JSON.stringify(glyph), said]).toEqual([JSON.stringify(glyph), expect.stringMatching(/needs exactly one visible character/)])
+  }
+  expect(w.store.copyGlyph).toBe('📋')
+  expect(await label()).toBe(' 📋 ')
+
+  // reset brings ⧉ back.
+  expect((await runEcm($, 'copy glyph reset')).text).toBe('copy glyph ⧉')
+  expect(w.store.copyGlyph).toBe('⧉')
+  expect(await label()).toBe(' ⧉   ')
+})
+
+test('a saved glyph is restored at the start; a bad saved one is ignored', async ($, on) => {
+  engineRow(on)
+  const world = copyWorld(on, { copyGlyph: '⿻' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const label = async () => {
+    const ui = (await $.ui.mount(replyRow('hi') as never)) as unknown as Mounted
+    const found = (await iconOf(ui, 'copy:m1')).label
+    await ui.unmount()
+
+    return found
+  }
+  expect(await label()).toBe(' ⿻ ')
+
+  // A saved value that is not one character (edited by hand, or from another version) is not used.
+  world.store.copyGlyph = 'zz'
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(await label()).toBe(' ⿻ ') // the atom keeps what it had; only a valid value replaces it
 })
