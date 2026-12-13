@@ -61,11 +61,14 @@ const SIZES = [1600, 1000, 600]
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
 const MIN_BUBBLE_COLUMNS = 40
-// The quote line: a left half block, drawn by the terminal itself (no font involved), in a
-// neutral mid grey that reads on a dark and a light terminal. The same bar, in the bubble's
-// own colour, is Claude's bubble's heavier left edge.
-const QUOTE_BAR = '▌'
-const QUOTE_COLOR = '#8A8A8A'
+// One design language for what is Claude's and what is yours. Claude is Claude's signature
+// orange; you are a neutral mid grey (both read on a dark and a light terminal). Claude's text
+// is marked by a bold bar, BAR_CHAR (a left half block, drawn by the terminal itself, no font
+// involved): the quote line down a reply when bubbles are off, the left edge of Claude's bubble
+// when they are on. The labels, the quote line and both bubbles use these two colours.
+const CLAUDE_COLOR = '#D97757'
+const USER_COLOR = '#8A8A8A'
+const BAR_CHAR = '▌'
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
@@ -391,12 +394,59 @@ const cells = (text: string) => {
   return n
 }
 
-// A bubble's width for a text: its longest line, the row's own mark (`⏺ `), the
-// padding (two on the left, where the bar is, and one on the right) and the border,
-// but never past `cap`. The engine's reply row asks for
+// A bubble's width for a text: its longest line, the row's own mark (`⏺ `) and the padding
+// (two on the left, where the bar is, and three on the right, for the corners), but never
+// past `cap`. The engine's reply row asks for
 // the whole width, so unlike the person's row it does not shrink to its text.
 const bubbleWidth = (text: string, cap: number) =>
-  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 3 + 2)
+  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 5)
+
+// A text counts as one line when it has no line break and fits inside `cap` with `chrome` cells
+// around it. A bubble of one line is three rows tall, too short for two-row corners.
+const isOneLine = (text: string, cap: number, chrome: number) => !text.includes('\n') && cells(text) + chrome <= cap
+
+type Place = { top?: number; bottom?: number; left?: number; right?: number; width?: number; height?: number }
+
+// A bubble's frame, drawn from `absolute` pieces laid over a borderless Box (so there is no border
+// character under a corner to rub out): the top and bottom edges, the two sides, the corners.
+// Everything is box-drawing arcs (╭╮╰╯), lines and the half block, which the terminal draws itself,
+// so no font is involved. With two rows of corner (`round2`) each corner is a small staircase,
+// rounder than a single ╭; one-line bubbles keep the single corner. A bubble with `leftBar` has
+// BAR_CHAR for its left edge, between its top and bottom edges, which then start at the very
+// left; the other three sides are thin lines.
+//    ╭────╮         ──────╮
+//   ╭╯    ╰╮        ▌    ╰╮
+//   │      │        ▌     │
+//   ╰╮    ╭╯        ▌    ╭╯
+//    ╰────╯         ──────╯
+const frameOf = ({ Box, Text }: Elements, color: string, opts: { leftBar: boolean; round2: boolean }) => {
+  const piece = (place: Place, text: string, hidden = false) => (
+    <Box position="absolute" {...place} {...(hidden ? { overflow: 'hidden' as const } : {})}>
+      <Text color={color}>{text}</Text>
+    </Box>
+  )
+  const inset = opts.round2 ? 2 : 1
+  const leftInset = opts.leftBar ? 0 : inset
+  const tl = opts.round2 ? ' ╭\n╭╯' : '╭'
+  const tr = opts.round2 ? '╮ \n╰╮' : '╮'
+  const bl = opts.round2 ? '╰╮\n ╰' : '╰'
+  const br = opts.round2 ? '╭╯\n╯ ' : '╯'
+
+  return [
+    piece({ top: 0, left: leftInset, right: inset, height: 1 }, '─'.repeat(500), true),
+    piece({ bottom: 0, left: leftInset, right: inset, height: 1 }, '─'.repeat(500), true),
+    opts.leftBar
+      ? piece({ left: 0, top: 1, bottom: 1, width: 1 }, `${BAR_CHAR}\n`.repeat(400), true)
+      : [
+          piece({ top: 0, left: 0 }, tl),
+          piece({ bottom: 0, left: 0 }, bl),
+          piece({ left: 0, top: inset, bottom: inset, width: 1 }, '│\n'.repeat(400), true),
+        ],
+    piece({ top: 0, right: 0 }, tr),
+    piece({ bottom: 0, right: 0 }, br),
+    piece({ right: 0, top: inset, bottom: inset, width: 1 }, '│\n'.repeat(400), true),
+  ]
+}
 
 const copyMode = async ($: Call): Promise<CopyMode> => (await read($, copyIcons)) as CopyMode
 
@@ -775,7 +825,7 @@ export const register: Register = on => {
       <Box paddingLeft={2}>
         {await next(e)}
         <Box position="absolute" left={0} top={1} bottom={0} width={1} overflow="hidden">
-          <Text color={QUOTE_COLOR}>{`${QUOTE_BAR}\n`.repeat(400)}</Text>
+          <Text color={CLAUDE_COLOR}>{`${BAR_CHAR}\n`.repeat(400)}</Text>
         </Box>
       </Box>
     )
@@ -794,7 +844,7 @@ export const register: Register = on => {
     return (
       <Box>
         <Box marginTop={1}>
-          <Text color="cyan" bold>{LABEL_YOU}</Text>
+          <Text color={USER_COLOR} bold>{LABEL_YOU}</Text>
         </Box>
         <Box flexGrow={1} flexShrink={1}>{await next(e)}</Box>
       </Box>
@@ -811,7 +861,7 @@ export const register: Register = on => {
     return (
       <Box>
         <Box marginTop={1}>
-          <Text color="magenta" bold>{label}</Text>
+          <Text color={CLAUDE_COLOR} bold>{label}</Text>
         </Box>
         <Box flexGrow={1} flexShrink={1}>{await next(e)}</Box>
       </Box>
@@ -822,19 +872,26 @@ export const register: Register = on => {
   // engine's row (`next`) goes in unchanged, so markdown, colour and code blocks
   // stay. There is no maxWidth: a fixed spacer takes the far side's share and
   // the bubble, which may shrink, takes the rest, so it is as wide as its
-  // content up to 70% (yours) or 80% (Claude's) of the width.
+  // content up to 70% (yours) or 80% (Claude's) of the width. The frame is
+  // drawn by `frameOf`; the engine's blank row above a message is cancelled
+  // by a negative margin so the text sits on the first row inside the frame.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     if (e.props.origin.kind !== 'composer' || !(await read($, bubbles))) return next(e)
     // Too narrow for a bubble to be anything but a column of wrapped words.
-    if ((e.viewport?.columns ?? 100) < MIN_BUBBLE_COLUMNS) return next(e)
+    const columns = e.viewport?.columns ?? 100
+    if (columns < MIN_BUBBLE_COLUMNS) return next(e)
 
-    const { Box } = $.ui.resolve(e)
+    const ui = $.ui.resolve(e)
+    const { Box } = ui
+    // Yours: a thin grey frame. Padding of three each side leaves room for the corners' staircase.
+    const round2 = !isOneLine(e.props.text, Math.floor(columns * 0.7), 2 + 6)
 
     return (
       <Box justifyContent="flex-end">
         <Box width="30%" flexShrink={0} />
-        <Box borderStyle="round" borderColor="cyan" paddingX={1} flexShrink={1}>
+        <Box paddingX={3} paddingY={1} flexShrink={1}>
           <Box marginTop={-1}>{await next(e)}</Box>
+          {frameOf(ui, USER_COLOR, { leftBar: false, round2 }) as never}
         </Box>
       </Box>
     )
@@ -843,24 +900,23 @@ export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.props.isSummary === true || !(await read($, bubbles))) return next(e)
 
-    const { Box, Text } = $.ui.resolve(e)
+    const ui = $.ui.resolve(e)
+    const { Box } = ui
     const columns = e.viewport?.columns ?? 100
     if (columns < MIN_BUBBLE_COLUMNS) return next(e)
     // An engine node may not sit under a Box that has a `width`, so the width is
     // set by a spacer beside the bubble: the bubble takes what the spacer leaves.
-    const spacer = Math.max(columns - bubbleWidth(e.props.text, Math.floor(columns * 0.8)), Math.ceil(columns * 0.2))
+    const cap = Math.floor(columns * 0.8)
+    const spacer = Math.max(columns - bubbleWidth(e.props.text, cap), Math.ceil(columns * 0.2))
+    // Claude's: orange, the bar for its left edge (two cells: the bar and a blank), thin lines
+    // elsewhere with the same rounded corners on the right (three cells of padding there).
+    const round2 = !isOneLine(e.props.text, cap, 2 + 5)
 
     return (
       <Box justifyContent="flex-start">
-        <Box borderStyle="round" borderColor="magenta" paddingLeft={2} paddingRight={1} flexShrink={1}>
+        <Box paddingLeft={2} paddingRight={3} paddingY={1} flexShrink={1}>
           <Box marginTop={-1}>{await next(e)}</Box>
-          {/* The left edge, heavier: a bar just inside the thin border, the border's colour. It is
-              one absolute piece stretched by top and bottom to the bubble's height, so the corners
-              and the other three sides are untouched. (A piece cannot be drawn on the border's own
-              column: the paint is cut at the inside of the border.) */}
-          <Box position="absolute" left={0} top={0} bottom={0} width={1} overflow="hidden">
-            <Text color="magenta">{`${QUOTE_BAR}\n`.repeat(400)}</Text>
-          </Box>
+          {frameOf(ui, CLAUDE_COLOR, { leftBar: true, round2 }) as never}
         </Box>
         <Box width={spacer} flexShrink={0} />
       </Box>
