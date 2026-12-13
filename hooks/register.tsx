@@ -171,15 +171,14 @@ const readImage = (output: unknown): string | undefined => {
 }
 
 // Inside Herdr the engine reads the terminal as "libghostty", which it does not
-// know as a picture-capable one, so it draws the alt text. One toast says how
-// to turn pictures on; nothing is changed here.
+// know as a picture-capable one, so it draws the alt text, though Herdr passes
+// kitty graphics. The engine's switch is CLAUDE_CODE_FORCE_TERMINAL_IMAGES, read
+// at launch: setting it from here (`$.env.set`) is too late, so one toast says
+// how to start with it; nothing is changed.
 const herdrHint = async ($: Call) => {
-  const env = await $.process
-    .run(['sh', '-c', 'printf "%s|%s" "$HERDR_ENV" "$CLAUDE_CODE_FORCE_TERMINAL_IMAGES"'])
-    .then(r => r.stdout, () => '')
-  if (env === '1|') {
-    $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /img --open <path>.')
-  }
+  if ((await $.env.get('HERDR_ENV')) !== '1') return
+  if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) !== undefined) return
+  $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /img --open <path>.')
 }
 
 export const register: Register = on => {
@@ -198,7 +197,7 @@ export const register: Register = on => {
     if (e.tool_use_id !== undefined) readPaths.set(e.tool_use_id, e.file_path)
 
     return next(e)
-  })
+  }).catch(($, e, next) => next(e)) // only a note-taker: never get in a Read's way
 
   // Manual: /img <path> pins a picture above the prompt, /img off hides it.
   on('command.run', { command: 'img' }, async ($, e) => {

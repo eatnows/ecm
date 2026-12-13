@@ -186,19 +186,18 @@ test('inside Herdr without the override, a toast says how to turn pictures on', 
 
     return { value: undefined }
   })
-  let stdout = ''
-  on('process.run', () => ({
-    value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
-  }))
+  // What the environment holds: HERDR_ENV, then the override.
+  const env: Record<string, string | undefined> = {}
+  on('env.get', (_, e) => ({ value: env[e.name] }))
   const start = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  stdout = '|' // not in Herdr
-  await start()
-  stdout = '1|1' // in Herdr, override already set
+  await start() // not in Herdr
+  env.HERDR_ENV = '1'
+  env.CLAUDE_CODE_FORCE_TERMINAL_IMAGES = '1' // in Herdr, override already set
   await start()
   expect(toasts).toEqual([])
 
-  stdout = '1|' // in Herdr, no override
+  env.CLAUDE_CODE_FORCE_TERMINAL_IMAGES = undefined // in Herdr, no override
   await start()
   expect(toasts).toHaveLength(1)
   expect(toasts[0]).toMatch(/CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1/)
