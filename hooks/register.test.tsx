@@ -132,3 +132,74 @@ test('a file that is gone leaves the reply alone', async ($, on) => {
   expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
   await ui.unmount()
 })
+
+test('where the picture cannot be drawn, the alt says how to open it', async ($, on) => {
+  engineRow(on)
+  read(on)
+  const ui = await $.ui.mount({
+    plugin: 'img',
+    surface: 'terminal',
+    component: 'AssistantMessage',
+    viewport: { columns: 100, rows: 40 },
+    props: { text: 'see /tmp/my chart.png and /tmp/chart.png', isFirstOfReply: true },
+  })
+
+  // The path with a space is not one path in the text; the other one is.
+  expect((await ui.find({ type: 'Image' }))?.props.alt).toBe(
+    '[img: chart.png 800x400 · /img --open /tmp/chart.png]',
+  )
+  await ui.unmount()
+})
+
+test('/img --open opens a picture by absolute path and nothing else', async ($, on) => {
+  const opened: (readonly string[])[] = []
+  on('process.run', (_, e) => {
+    opened.push(e.argv)
+
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }))
+  const run = (args: string) =>
+    $.command.run({
+      command: 'img',
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 100 },
+    })
+
+  expect((await run('--open "/tmp/a b.png"')).text).toMatch(/opened/)
+  expect(opened).toEqual([['open', '/tmp/a b.png']])
+
+  // A script, a relative path and an option-looking path never reach `open`.
+  for (const bad of ['--open /tmp/run.command', '--open pic.png', '--open -a.png', '--open']) {
+    expect((await run(bad)).text).toMatch(/usage/)
+  }
+  expect(opened).toHaveLength(1)
+})
+
+test('inside Herdr without the override, a toast says how to turn pictures on', async ($, on) => {
+  const toasts: string[] = []
+  on('command.register', () => ({ value: { command: 'img' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  let stdout = ''
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  const start = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  stdout = '|' // not in Herdr
+  await start()
+  stdout = '1|1' // in Herdr, override already set
+  await start()
+  expect(toasts).toEqual([])
+
+  stdout = '1|' // in Herdr, no override
+  await start()
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(/CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1/)
+})
