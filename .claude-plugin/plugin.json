@@ -1,0 +1,6 @@
+{
+  "name": "img",
+  "version": "0.1.0",
+  "description": "/img <path>: show a picture in the terminal, above the prompt.",
+  "types": "./types/index.d.ts"
+}
