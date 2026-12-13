@@ -153,7 +153,9 @@ Keys on the pinned picture's band: `f` fold, `h` hide, `c` copy. They work once 
 | A code block | on the row just below the block | the code only: no fence lines, no language |
 | A picture | on a row just below the picture (beside its fold line with `/ecm copy icons always`) | the picture, as an image |
 
-A toast says what was copied, or why not. Text goes through Claude Code's own clipboard path. The icon's row is reserved
+A toast says what was copied, or why not. A copied image goes into Claude Code's prompt with **Ctrl+V**, not Cmd+V:
+Cmd+V is the terminal pasting text, so an image does not go with it, while Ctrl+V makes Claude Code read the image
+from the clipboard and attach it (`[Image #1]`). Text goes through Claude Code's own clipboard path. The icon's row is reserved
 whether or not the icon shows, so nothing moves when it appears; `/ecm copy icons off` removes the row.
 
 ### Pictures

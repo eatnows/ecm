@@ -887,14 +887,14 @@ test('/ecm copy last and image', async ($, on) => {
   // Image: none seen yet, then the one /ecm img shows, as PNG bytes to a temp file and osascript.
   expect((await runEcm($, 'copy image')).text).toBe('no picture seen yet')
   await runEcm($, 'img /x/a.png')
-  expect((await runEcm($, 'copy image')).text).toBe('copied image')
+  expect((await runEcm($, 'copy image')).text).toBe('copied image: paste it in the prompt with Ctrl+V')
   expect(ran.find(argv => argv[0] === 'osascript')?.slice(1)).toEqual([
     '-e',
     'set the clipboard to (read (POSIX file "/tmp/ecm-x/copy.png") as «class PNGf»)',
   ])
   expect(written).toEqual(['/tmp/ecm-x/copy.png'])
   expect(removed).toEqual(['/tmp/ecm-x/copy.png', '/tmp/ecm-x']) // cleaned up
-  expect(w.toasts.at(-1)).toBe('copied image')
+  expect(w.toasts.at(-1)).toBe('copied image: paste it in the prompt with Ctrl+V')
   expect((await runEcm($, 'nonsense')).text).toMatch(/usage/)
 })
 

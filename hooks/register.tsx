@@ -377,7 +377,7 @@ const copyImage = async ($: Call, pic: Pic, surface?: RenderSurface) => {
     await $.fs.write(file, { base64: pic.png })
     const ran = await $.process.run(['osascript', '-e', `set the clipboard to (read (POSIX file "${file}") as «class PNGf»)`])
 
-    return say(ran.exitCode === 0 ? 'copied image' : `could not copy image: ${ran.stderr.trim().slice(0, 80)}`)
+    return say(ran.exitCode === 0 ? 'copied image: paste it in the prompt with Ctrl+V' : `could not copy image: ${ran.stderr.trim().slice(0, 80)}`)
   } catch {
     return say('could not copy image')
   } finally {
