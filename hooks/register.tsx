@@ -104,6 +104,11 @@ const CODE_BG = '#303030'
 // A message copied as a picture ("card"): its second icon, its width in cells and its height limit. The glyph is one
 // cell in JetBrains Mono (Ghostty's default font), like the copy icon's padding assumes of a one-cell glyph.
 const CARD_GLYPH = '◫'
+// The card icon is a small picture (a frame with a sun and two mountains, one grey, 32x32, 324 bytes) drawn in two cells by
+// one row. Where the terminal draws no pictures it shows the glyph above instead (the Image's alt). The Button holds the
+// Image (a card, in the Button docs), so pressing it works like pressing the copy icon beside it.
+const CARD_ICON_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgBAMAAACBVGfHAAAAHlBMVEWfn5////9/f3+hoaGampqYmJgAAACampoAAAAAAACaaVFXAAAACHRSTlMVAQLwnVgA+L7Uq1MAAADNSURBVHjanZExD4IwEIXPYI5Zh86gSWeThjAbFFejUddrxc4koPx9C5RDjJNv/Pru7t0V7JfgP7BgiQ7g+EyiBQQsbB3RoWHVMwFUpCOocgQbJgBDVVgaEGFp6eib3nuwDNUpbqfGa+/Iqly6OOywgbqi1VYMQD/25PJdiIFLLE3UIA6A5I5MoXIGsnBNzk1CHhBlzZNcUPRjMXDp56kL7gFVfpWkL3ndeLlg04J6XFY5BxXqY/2tBD05EMofJ7RyPLLujmxWLPn3V07AG0j0or80eZ72AAAAAElFTkSuQmCC'
 const CARD_COLS = 80
 const CARD_MAX_ROWS = 200
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
@@ -315,6 +320,33 @@ const herdrHint = async ($: Call) => {
   if ((await $.env.get('HERDR_ENV').catch(() => undefined)) !== '1') return
   if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES').catch(() => undefined)) !== undefined) return
   $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /ecm img --open <path>.')
+}
+
+// Does this terminal draw pictures? Claude Code's own test is not readable from here, so this is a guess from what is: the
+// override is set, or the terminal names itself as one that draws them (Ghostty, kitty, WezTerm, iTerm2) and it is not
+// Herdr, which answers Claude Code as `libghostty` and so gets no pictures without the override (see `herdrHint`).
+const picturesDrawn = async ($: Call) => {
+  const force = await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES').catch(() => undefined)
+  if (force !== undefined && force !== '' && force !== '0') return true
+  if ((await $.env.get('HERDR_ENV').catch(() => undefined)) === '1') return false
+  const program = ((await $.env.get('TERM_PROGRAM').catch(() => undefined)) ?? '').toLowerCase()
+
+  return ['ghostty', 'wezterm', 'iterm.app', 'kitty'].includes(program) || (await $.env.get('KITTY_WINDOW_ID').catch(() => undefined)) !== undefined
+}
+
+// The second icon of a message: a small picture where pictures are drawn (the Image sits in the Button, so a press
+// anywhere on it copies, as on the copy icon beside it), else the glyph as text, padded like the copy icon. A picture
+// that is not drawn paints nothing, not even its alt, so the choice is made here.
+const cardButton = (ui: Elements, key: string, isPicture: boolean, onPress: () => void) => {
+  const { Button, Image } = ui
+
+  return isPicture ? (
+    <Button key={key} plain onPress={onPress}>
+      <Image source={{ png: CARD_ICON_PNG }} columns={2} rows={1} alt={CARD_GLYPH} />
+    </Button>
+  ) : (
+    <Button key={key} label={labelFor(CARD_GLYPH)} plain dimColor onPress={onPress} />
+  )
 }
 
 // The fenced code blocks of a markdown text, their bodies only: no fence lines,
@@ -1106,6 +1138,7 @@ export const register: Register = on => {
     const { Box, Button } = ui
     const text = e.props.text
     const label = await iconLabel($)
+    const isPicture = await picturesDrawn($)
     // A bubble ends at the right edge, so its icon sits under its right corner; a plain row, under its start.
     const isBubble = await isBubbled($, e.viewport?.columns)
 
@@ -1115,7 +1148,7 @@ export const register: Register = on => {
         {iconRow(ui, mode, isBubble ? 'right' : 'left', (
           <Box>
             <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
-            <Button key={`card:${e.requestId}`} label={labelFor(CARD_GLYPH)} plain dimColor onPress={() => copyCard($, text, 'right')} />
+            {cardButton(ui, `card:${e.requestId}`, isPicture, () => copyCard($, text, 'right'))}
           </Box>
         ))}
       </Box>
@@ -1130,6 +1163,7 @@ export const register: Register = on => {
     const { Box, Button } = ui
     const text = e.props.text
     const label = await iconLabel($)
+    const isPicture = await picturesDrawn($)
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
@@ -1137,7 +1171,7 @@ export const register: Register = on => {
         {iconRow(ui, mode, 'left', (
           <Box>
             <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
-            <Button key={`card:${e.requestId}`} label={labelFor(CARD_GLYPH)} plain dimColor onPress={() => copyCard($, text, 'left')} />
+            {cardButton(ui, `card:${e.requestId}`, isPicture, () => copyCard($, text, 'left'))}
           </Box>
         ))}
       </Box>

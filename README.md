@@ -18,7 +18,7 @@ Requires Claude Code 2.1.275 or later. Developed and tested on 2.1.346, on macOS
 - **Copy icons.** A small `⧉` under a message, a code block or a picture appears when the pointer is over it, and
   copies that one thing: the message's raw markdown, the code alone, or the picture as an image.
 - **Code block background.** Fenced code in a reply is drawn on a grey rectangle.
-- **Message as a picture.** A second icon, `◫`, next to a message's copy icon draws that message as a picture (monospace text
+- **Message as a picture.** A second icon next to a message's copy icon (a small picture icon, or `◫` where the terminal draws no pictures) draws that message as a picture (monospace text
   in a bubble shape: orange bar for Claude, grey for you) and puts it on the clipboard, to paste into a chat or a document.
 - **Pictures in the transcript.** Images Claude reads with `Read`, picture paths in Claude's replies, and images you
   attach to a prompt are drawn as real pixels under the message, each with a fold button. `/ecm img <path>` pins a
@@ -156,7 +156,7 @@ Keys on the pinned picture's band: `f` fold, `h` hide, `c` copy. They work once 
 | Over | The icon sits | Copies |
 | --- | --- | --- |
 | Your message, Claude's reply | on a row of its own just below it, two cells in from the left (from the right for your bubble) | the raw text, markdown as written |
-| Your message, Claude's reply, second icon `◫` | right after the copy icon | the message drawn as a picture (see below) |
+| Your message, Claude's reply, second icon (picture icon, `◫` as text) | right after the copy icon | the message drawn as a picture (see below) |
 | A code block | on the row just below the block | the code only: no fence lines, no language |
 | A picture | on a row just below the picture (beside its fold line with `/ecm copy icons always`) | the picture, as an image |
 

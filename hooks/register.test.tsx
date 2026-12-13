@@ -5,6 +5,10 @@ import { expect, test } from 'claude-code/testing'
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAyAAAAGQCAIAAADZR5NjAAAF60lEQVR42u3WMQ0AAAgEsZeCVKQiBQ0kjE2q4KZL9QAA8CgSAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwDAYKkAAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAGSwUAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECADBYEgAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQBgsAAAMFgAAAYLAMBgAQBwsZrVbd6mrJpWAAAAAElFTkSuQmCC'
 
+// The picture a row draws, not the small card icon (an Image too, with the glyph as its alt) on a message.
+const pictureOf = async (ui: { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }) =>
+  (await ui.findAll({ type: 'Image' })).find(i => i.props.alt !== '◫')
+
 const BAND = {
   plugin: 'ecm',
   surface: 'terminal',
@@ -51,7 +55,7 @@ test('/ecm img pins the picture, fitted to the band', async ($, on) => {
   expect(ran.text).toMatch(/800x400/)
 
   const ui = await $.ui.mount(BAND)
-  const image = await ui.find({ type: 'Image' })
+  const image = await pictureOf(ui)
   // 800x400 px = 100x25 cells; the band has 11 rows (12 less the button): 44x11.
   expect(image?.props.rows).toBe(11)
   expect(image?.props.columns).toBe(44)
@@ -73,7 +77,7 @@ test('a Read image result gets the picture under its row, the row kept', async (
     },
   })
 
-  expect((await ui.find({ type: 'Image' }))?.props.rows).toBe(20)
+  expect((await pictureOf(ui))?.props.rows).toBe(20)
   expect((await ui.findAll({ type: 'Text' })).some(t => t.text === 'engine')).toBe(true)
   await ui.unmount()
 })
@@ -90,7 +94,7 @@ test('a Read of text, or an errored Read, stays the engine row alone', async ($,
       component: 'ToolResult',
       props: { tool_use_id: 'toolu_2', tool: 'Read', isErrored, output },
     })
-    expect(await ui.find({ type: 'Image' })).toBeUndefined()
+    expect(await pictureOf(ui)).toBeUndefined()
     await ui.unmount()
   }
 })
@@ -108,11 +112,11 @@ test('a picture path in the reply gets the picture under it', async ($, on) => {
     })
 
   const ui = await mount('Saved to `/tmp/chart.png` and see https://x.test/a.png')
-  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(ui)).toBeDefined()
   await ui.unmount()
 
   const none = await mount('no picture here, only a url https://x.test/a.png')
-  expect(await none.find({ type: 'Image' })).toBeUndefined()
+  expect(await pictureOf(none)).toBeUndefined()
   await none.unmount()
 })
 
@@ -128,7 +132,7 @@ test('a file that is gone leaves the reply alone', async ($, on) => {
     props: { text: '/nowhere/x.png', isFirstOfReply: true },
   })
 
-  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect(await pictureOf(ui)).toBeUndefined()
   expect((await ui.findAll({ type: 'Text' })).some(t => t.text === 'engine')).toBe(true)
   await ui.unmount()
 })
@@ -145,7 +149,7 @@ test('where the picture cannot be drawn, the alt says how to open it', async ($,
   })
 
   // The path with a space is not one path in the text; the other one is.
-  expect((await ui.find({ type: 'Image' }))?.props.alt).toBe(
+  expect((await pictureOf(ui))?.props.alt).toBe(
     '[img: chart.png 800x400 · /ecm img --open /tmp/chart.png]',
   )
   await ui.unmount()
@@ -223,15 +227,15 @@ test('a press folds a Read picture to one line and unfolds it', async ($, on) =>
 
   // Open by default: the fold line, then the picture.
   expect((await ui.find({ type: 'Button' }))?.props.label).toBe('▾ image 800x400 — fold')
-  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(ui)).toBeDefined()
 
   await ui.press({ key: 'fold:r:toolu_f' })
   expect((await ui.find({ type: 'Button' }))?.props.label).toBe('▸ image 800x400 — expand')
-  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect(await pictureOf(ui)).toBeUndefined()
   expect((await ui.findAll({ type: 'Text' })).some(t => t.text === 'engine')).toBe(true) // the row stays
 
   await ui.press({ key: 'fold:r:toolu_f' })
-  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(ui)).toBeDefined()
   await ui.unmount()
 })
 
@@ -252,23 +256,23 @@ test('/ecm fold and /ecm unfold reach every picture, and the band folds too', as
   await run('img /x/a.png')
   const band = await $.ui.mount(BAND)
   await band.press({ key: 'fold:band' })
-  expect(await band.find({ type: 'Image' })).toBeUndefined()
+  expect(await pictureOf(band)).toBeUndefined()
   expect(await band.find({ type: 'Button', key: 'hide' })).toBeDefined() // Hide stays
   await band.press({ key: 'fold:band' })
-  expect(await band.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(band)).toBeDefined()
   await band.unmount()
 
   await run('fold')
   const folded = await $.ui.mount(RESULT)
-  expect(await folded.find({ type: 'Image' })).toBeUndefined()
+  expect(await pictureOf(folded)).toBeUndefined()
   // One picture opened by hand stays open while the rest are folded.
   await folded.press({ key: 'fold:r:toolu_f' })
-  expect(await folded.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(folded)).toBeDefined()
   await folded.unmount()
 
   await run('unfold')
   const open = await $.ui.mount(RESULT)
-  expect(await open.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(open)).toBeDefined()
   await open.unmount()
 })
 
@@ -278,12 +282,12 @@ test('a fold kept by earlier code is read, one of another shape is not', async (
   on('state.get', () => ({ value: { value: kept, version: 1 } }))
 
   const same = await $.ui.mount(RESULT)
-  expect(await same.find({ type: 'Image' })).toBeUndefined()
+  expect(await pictureOf(same)).toBeUndefined()
   await same.unmount()
 
   kept = { shape: 'folded-0', value: { 'r:toolu_f': true } }
   const other = await $.ui.mount(RESULT)
-  expect(await other.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(other)).toBeDefined()
   await other.unmount()
 })
 
@@ -392,12 +396,12 @@ test('/ecm fold and unfold fold and unfold every picture; the band has hotkeys',
 
   expect((await run('ecm', 'fold')).text).toBe('pictures folded')
   let ui = await $.ui.mount(RESULT)
-  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect(await pictureOf(ui)).toBeUndefined()
   await ui.unmount()
 
   expect((await run('ecm', 'unfold')).text).toBe('pictures unfolded')
   ui = await $.ui.mount(RESULT)
-  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(await pictureOf(ui)).toBeDefined()
   await ui.unmount()
 })
 
@@ -1256,7 +1260,7 @@ test('a prompt with no attachment draws no picture under your message', async ($
   await $.prompt.submit({ text: 'hello' } as never).catch(() => undefined)
 
   const ui = (await $.ui.mount({ ...USER, viewport: { columns: 100, rows: 40 } } as never)) as unknown as Mounted
-  expect(await ui.findAll({ type: 'Image' })).toEqual([])
+  expect((await ui.findAll({ type: 'Image' })).filter(i => i.props.alt !== '◫')).toEqual([])
   expect((await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key).startsWith('fold:'))).toEqual([])
   await ui.unmount()
 })
@@ -1340,16 +1344,39 @@ test('/ecm copy card draws a reply or your message, on macOS, and cleans up', as
   expect((await runEcm($, 'copy card')).text).toBe('could not copy card: drawing a card needs macOS')
 })
 
-test('a message has a second icon beside the copy icon: copy as a picture', async ($, on) => {
+test('a message has a second icon beside the copy icon: a small picture where pictures are drawn, else the glyph', async ($, on) => {
   engineRow(on)
   copyWorld(on)
+  const env: Record<string, string | undefined> = { CLAUDE_CODE_FORCE_TERMINAL_IMAGES: '1' }
+  on('env.get', (_, e) => ({ value: env[e.name] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  for (const [row, key] of [[replyRow('hi'), 'card:m1'], [{ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } }, 'card:u1']] as const) {
+  const cardOf = async (row: unknown, key: string) => {
     const ui = (await $.ui.mount(row as never)) as unknown as Mounted
     const card = await iconOf(ui, key)
-    expect(card.hasButton).toBe(true)
-    expect(card.label).toBe(' ◫   ') // one cell, in JetBrains Mono; padded like the copy icon
+    const icon = (await ui.findAll({ type: 'Image' })).find(i => i.props.alt === '◫')
     await ui.unmount()
+
+    return { hasButton: card.hasButton, label: card.label, icon: icon?.props }
   }
+  const rows = [[replyRow('hi'), 'card:m1'], [{ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } }, 'card:u1']] as const
+
+  // Where pictures are drawn (the override, or a terminal that names itself so and is not Herdr): a small picture inside the
+  // Button, two cells by one row, so a press anywhere on it copies, as on the copy icon beside it.
+  for (const [row, key] of rows) {
+    expect(await cardOf(row, key)).toMatchObject({ hasButton: true, icon: { columns: 2, rows: 1, alt: '◫' } })
+  }
+  delete env.CLAUDE_CODE_FORCE_TERMINAL_IMAGES
+  env.TERM_PROGRAM = 'ghostty'
+  expect((await cardOf(rows[0][0], 'card:m1')).icon).toBeDefined()
+
+  // Where they are not (Herdr without the override, or a terminal that does not draw them) a picture would paint nothing,
+  // not even its alt: the glyph is a text button, padded like the copy icon.
+  env.HERDR_ENV = '1'
+  for (const [row, key] of rows) {
+    expect(await cardOf(row, key)).toEqual({ hasButton: true, label: ' ◫   ', icon: undefined })
+  }
+  delete env.HERDR_ENV
+  env.TERM_PROGRAM = 'Apple_Terminal'
+  expect(await cardOf(rows[0][0], 'card:m1')).toEqual({ hasButton: true, label: ' ◫   ', icon: undefined })
 })
