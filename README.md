@@ -123,9 +123,10 @@ lines); the text sits two cells to its right and the engine's row is drawn as be
 - `/ecm quote on` · `/ecm quote off` · `/ecm quote` (shows the state). **On by default**, and the choice is kept
   across sessions.
 - Only Claude's reply text is lined: not what you typed, tool calls and results, pictures or summaries.
-- With bubbles on there is no line down the reply: the same bar is the left edge of Claude's bubble instead (see
-  Bubbles). With labels on you get the line, then `claude` and the reply. The copy icon sits under the line's end,
-  aligned with the text.
+- Bubbles are on by default, and a bubble's left edge is the same bar, so by default there is no separate line. The line
+  appears when you turn bubbles off (`/ecm bubbles off`), or on a terminal narrower than 40 columns, where no bubble is
+  drawn. With labels on you get the line, then `claude` and the reply. The copy icon sits under the line's end, aligned
+  with the text.
 
 ## Bubbles (`/ecm bubbles`)
 
@@ -146,12 +147,14 @@ line you typed).
 ▀──────────────┘        └──────────────▀
 ```
 
-- `/ecm bubbles on` · `/ecm bubbles off` · `/ecm bubbles` (shows the state). **Off by default**, and the
-  choice is kept across sessions, like labels.
+- `/ecm bubbles on` · `/ecm bubbles off` · `/ecm bubbles` (shows the state). **On by default**: a new install looks like a
+  chat, and `/ecm bubbles off` turns it off. The choice is kept across sessions, and a saved choice (on or off) is what
+  you start with, so turning them off sticks.
 - Your bubble is as wide as your text, up to 70% of the width, and wraps inside that. Claude's is as wide as
   its longest line, up to 80%. Both follow a resize.
-- With bubbles on, the `you`/`claude` labels step aside (the side and the colour already say who spoke) and the quote
-  line is not drawn (the bar is Claude's bubble's left edge).
+- With a bubble drawn, the `you`/`claude` labels step aside (the side and the colour already say who spoke) and the quote
+  line is not drawn (the bar is Claude's bubble's left edge). On a terminal narrower than 40 columns no bubble is drawn,
+  so the quote line and, if you turned them on, the labels are shown instead.
 - Only prompts you typed and Claude's replies are framed. Notifications, messages from other sessions,
   summaries and pictures are drawn as before (pictures stay under the reply, outside the frame).
 - Narrower than 40 columns, bubbles are not drawn.

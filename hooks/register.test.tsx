@@ -318,12 +318,13 @@ const rowTexts = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
 
 test('labels are off until asked, then tell your text from Claude\'s', async ($, on) => {
   engineRow(on)
-  let stored: unknown
+  // Bubbles saved off: these are the labels' tests, and a bubble drawn would stand in for them.
+  const store: Record<string, unknown> = { bubbles: false }
   on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('store.get', () => ({ value: stored }))
+  on('store.get', (_, e) => ({ value: store[e.key] }))
   on('store.set', (_, e) => {
-    stored = e.value
+    store[e.key] = e.value
 
     return { value: undefined }
   })
@@ -340,7 +341,7 @@ test('labels are off until asked, then tell your text from Claude\'s', async ($,
   expect(await rowTexts($, USER)).toEqual(['engine'])
 
   expect((await run('labels on')).text).toBe('labels on')
-  expect(stored).toBe(true) // kept across sessions
+  expect(store.labels).toBe(true) // kept across sessions
 
   expect(await rowTexts($, USER)).toEqual(['you    ', 'engine']) // label added, row kept
   expect(await rowTexts($, REPLY)).toEqual(['claude ', 'engine'])
@@ -356,7 +357,7 @@ test('labels are off until asked, then tell your text from Claude\'s', async ($,
 
   expect((await run('labels')).text).toMatch(/labels are on/)
   expect((await run('labels off')).text).toBe('labels off')
-  expect(stored).toBe(false)
+  expect(store.labels).toBe(false)
   expect(await rowTexts($, USER)).toEqual(['engine'])
   expect((await run('nonsense')).text).toMatch(/usage/)
 })
@@ -365,7 +366,7 @@ test('labels saved by an earlier session are on at the start', async ($, on) => 
   engineRow(on)
   on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('store.get', (_, e) => ({ value: e.key === 'labels' ? true : undefined }))
+  on('store.get', (_, e) => ({ value: e.key === 'labels' ? true : e.key === 'bubbles' ? false : undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   expect(await rowTexts($, USER)).toEqual(['you    ', 'engine'])
@@ -458,7 +459,7 @@ const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
   }
 }
 
-test('bubbles: yours on the right, Claude\'s on the left, only when asked', async ($, on) => {
+test('bubbles: on by default; yours on the right, Claude\'s on the left', async ($, on) => {
   engineRow(on)
   let stored: unknown
   on('command.register', () => ({ value: { command: 'ecm' } }))
@@ -480,12 +481,17 @@ test('bubbles: yours on the right, Claude\'s on the left, only when asked', asyn
   const user = (columns = 100) => ({ ...USER, viewport: { columns, rows: 40 } })
   const reply = (text: string, columns = 100) => ({ ...REPLY, viewport: { columns, rows: 40 }, props: { text, isFirstOfReply: true } })
 
-  // Off by default: no bubble.
-  expect((await bubbleOf($, user())).color).toBeUndefined()
-  expect((await run('bubbles')).text).toMatch(/bubbles are off/)
+  // On by default (nothing saved), so a new install looks like a chat.
+  expect((await bubbleOf($, user())).color).toBe('#8A8A8A')
+  expect((await run('bubbles')).text).toBe('bubbles are on (/ecm bubbles on|off)')
 
+  // Turning them off sticks (kept across sessions), and on again.
+  expect((await run('bubbles off')).text).toBe('bubbles off')
+  expect(stored).toBe(false)
+  expect((await bubbleOf($, user())).color).toBeUndefined()
+  expect((await run('bubbles')).text).toBe('bubbles are off (/ecm bubbles on|off)')
   expect((await run('bubbles on')).text).toBe('bubbles on')
-  expect(stored).toBe(true) // kept across sessions
+  expect(stored).toBe(true)
 
   // Yours: a thin grey rectangle with NO thin line on its right: the bold grey bar █ (a full cell thick,
   // the same bar as Claude's) stands there, capped by half blocks that meet the thin top and bottom lines. Thin lines and
@@ -600,7 +606,9 @@ const codeRow = (source: string, isClosed = true) => ({
 })
 
 // The setup every copy test shares: a clipboard spy, a toast spy, a store, the commands.
-const copyWorld = (on: On, store: Record<string, unknown> = {}) => {
+// A new world starts with bubbles saved off: most of these tests are about the plain rows. A test of the
+// bubbles' default passes `{}` (nothing saved).
+const copyWorld = (on: On, store: Record<string, unknown> = { bubbles: false }) => {
   const w = {
     copied: [] as string[],
     toasts: [] as string[],
@@ -1053,4 +1061,63 @@ test('the quote line: a saved off is restored; bubbles take its place; labels si
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
   expect(await rowTexts($, replyRow('hi'))).toEqual(['claude ', 'engine'])
   expect(w.store.labels).toBe(true)
+})
+
+// ---- bubbles are on by default ---------------------------------------------------
+
+test('bubbles: nothing saved is on; a saved off or on is followed and kept', async ($, on) => {
+  engineRow(on)
+  const store: Record<string, unknown> = {} // a new install: nothing saved
+  on('command.register', () => ({ value: { command: 'ecm' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => {
+    store[e.key] = e.value
+
+    return { value: undefined }
+  })
+  const start = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const wide = { ...USER, viewport: { columns: 100, rows: 40 } }
+
+  // A new install: bubbles, with no key written (nothing is saved just by starting).
+  await start()
+  expect((await bubbleOf($, wide)).color).toBe('#8A8A8A')
+  expect((await runEcm($, 'bubbles')).text).toBe('bubbles are on (/ecm bubbles on|off)')
+  expect('bubbles' in store).toBe(false)
+
+  // The person turns them off: that is saved, and the next start follows it (the default does not win).
+  await runEcm($, 'bubbles off')
+  expect(store.bubbles).toBe(false)
+  await start()
+  expect((await bubbleOf($, wide)).color).toBeUndefined()
+  expect((await runEcm($, 'bubbles')).text).toBe('bubbles are off (/ecm bubbles on|off)')
+
+  // Saved on: on. A value that is not on or off (hand-edited) leaves the default.
+  store.bubbles = true
+  await start()
+  expect((await bubbleOf($, wide)).color).toBe('#8A8A8A')
+  store.bubbles = 'maybe'
+  await start()
+  expect((await bubbleOf($, wide)).color).toBe('#8A8A8A')
+})
+
+test('with bubbles on (the default) a terminal too narrow for a bubble gets the quote line and the labels instead', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on, {}) // nothing saved: bubbles on
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // Wide: a bubble, so no quote line down the reply.
+  expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
+  expect((await bubbleOf($, replyRow('hi'))).color).toBe('#D97757')
+  // Under 40 columns no bubble is drawn, so the quote line stands in (else Claude's text would be unmarked).
+  const narrow = { ...replyRow('hi'), viewport: { columns: 30, rows: 40 } }
+  expect((await bubbleOf($, narrow)).color).toBeUndefined()
+  expect((await quoteOf($, narrow)).hasLine).toBe(true)
+
+  // Labels yield only to a bubble that is drawn: on a narrow terminal they are drawn when asked for.
+  await runEcm($, 'labels on')
+  expect(w.store.labels).toBe(true)
+  expect(await rowTexts($, replyRow('hi'))).toEqual(['engine']) // wide: the bubble says who spoke
+  expect(await rowTexts($, narrow)).toEqual(['claude ', 'engine'])
+  expect(await rowTexts($, { ...USER, viewport: { columns: 30, rows: 40 } })).toEqual(['you    ', 'engine'])
 })

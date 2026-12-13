@@ -22,8 +22,9 @@ const labels = atom({ plugin: 'ecm', key: 'labels' } as const, false, {
   shape: 'labels-1',
 })
 // Whether the person's text is a bubble on the right and Claude's on the left.
-// Off by default; /ecm bubbles on|off. Kept in $.store like `labels`.
-const bubbles = atom({ plugin: 'ecm', key: 'bubbles' } as const, false, {
+// On by default, so a new install looks like a chat; /ecm bubbles on|off. Kept in $.store like
+// `labels`: a saved value, on or off, is what it starts as, so turning them off sticks.
+const bubbles = atom({ plugin: 'ecm', key: 'bubbles' } as const, true, {
   shape: 'bubbles-1',
 })
 // The copy icon on a message, a code block and a picture: shown while the pointer is
@@ -63,7 +64,8 @@ const LABEL_CLAUDE = 'claude '
 const MIN_BUBBLE_COLUMNS = 40
 // One design language for what is Claude's and what is yours. Claude is Claude's signature
 // orange; you are a neutral mid grey (both read on a dark and a light terminal). Claude's text
-// is marked by a bold bar: the quote line down a reply when bubbles are off, the left edge of
+// is marked by a bold bar: the quote line down a reply when there is no bubble (bubbles off, or
+// the terminal too narrow for one), the left edge of
 // Claude's bubble when they are on; your bubble has the same bar as its right edge. The labels,
 // the quote line and both bubbles use these two colours and this one bar.
 const CLAUDE_COLOR = '#D97757'
@@ -498,6 +500,11 @@ const setQuote = async ($: Call, isOn: boolean) => {
   await $.store.set('quote', isOn)
 }
 
+// Bubbles are on and the terminal is wide enough to draw one: when not, the quote line and the
+// labels have to stand in, or a narrow terminal would show neither.
+const isBubbled = async ($: Call, columns: number | undefined) =>
+  (await read($, bubbles)) && (columns ?? 100) >= MIN_BUBBLE_COLUMNS
+
 const setBubbles = async ($: Call, isOn: boolean) => {
   await update($, bubbles, () => isOn)
   await $.store.set('bubbles', isOn)
@@ -517,7 +524,9 @@ export const register: Register = on => {
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
-    if ((await $.store.get('bubbles').catch(() => undefined)) === true) await update($, bubbles, () => true)
+    // A saved on or off is followed (the atom starts on); only a missing key leaves the default.
+    const savedBubbles = await $.store.get('bubbles').catch(() => undefined)
+    if (typeof savedBubbles === 'boolean') await update($, bubbles, () => savedBubbles)
     const savedQuote = await $.store.get('quote').catch(() => undefined)
     if (typeof savedQuote === 'boolean') await update($, quote, () => savedQuote)
     const savedGlyph = await $.store.get('copyGlyph').catch(() => undefined)
@@ -761,7 +770,7 @@ export const register: Register = on => {
     const text = e.props.text
     const label = await iconLabel($)
     // A bubble ends at the right edge, so its icon sits under its right corner; a plain row, under its start.
-    const isBubble = (await read($, bubbles)) && (e.viewport?.columns ?? 100) >= MIN_BUBBLE_COLUMNS
+    const isBubble = await isBubbled($, e.viewport?.columns)
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
@@ -819,10 +828,10 @@ export const register: Register = on => {
   // the whole reply whatever it holds (lists, code blocks, wrapped lines), and it starts one
   // row down to skip the blank row the engine puts above every message. Registered after the
   // copy hooks (so their icon row sits below the line, aligned with the text) and before the
-  // labels hook (so the line is leftmost and the label follows it). With bubbles on there is no
+  // labels hook (so the line is leftmost and the label follows it). With a bubble drawn there is no
   // line here: Claude's bubble has the same bar as its heavier left edge instead.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !(await read($, quote)) || (await read($, bubbles))) return next(e)
+    if (e.props.isSummary === true || !(await read($, quote)) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
 
@@ -842,7 +851,7 @@ export const register: Register = on => {
   // ponytail: fixed colours and words; a userConfig option if anyone asks.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     // Only what the person typed: not a notification, another session or a trigger.
-    if (e.props.origin.kind !== 'composer' || !(await read($, labels)) || (await read($, bubbles))) return next(e)
+    if (e.props.origin.kind !== 'composer' || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
 
@@ -857,7 +866,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !(await read($, labels)) || (await read($, bubbles))) return next(e)
+    if (e.props.isSummary === true || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
     // The first block of a reply carries the word; the rest are indented alike.
