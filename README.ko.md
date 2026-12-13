@@ -119,16 +119,14 @@ claude plugin marketplace remove ecm   # 선택: 마켓플레이스 등록도 �
 `/ecm bubbles style <이름>` 은 말풍선의 얇은 선 모양을 바꿉니다. 막대는 모든 스타일에서 같고 폭도 같습니다(모든 문자가 JetBrains Mono 와 Menlo 에서 한 칸 폭).
 인용선과 코드블록 배경에는 영향이 없습니다.
 
-| 스타일 | 선 |
+| 스타일 | 모양 |
 | --- | --- |
-| `solid`(기본) | `┌──┐` `│` `└──┘` |
-| `dashed` | 둥근 모서리, 한 칸 간격의 대시: `╭─ ─ ─╮`, 옆선 `│` 은 한 줄 걸러, `╰─ ─ ─╯` |
-| `cloud` | 아치: `⎛∩∩⎞` `(` `)` `⎝∪∪⎠` |
-| `cloud2` | 물결: `╭~~╮` `(` `)` `╰~~╯` |
+| `solid`(기본) | <img src="docs/images/bubble-solid.png" width="640" alt="the solid bubble style"> |
+| `dashed` | <img src="docs/images/bubble-dashed.png" width="640" alt="the dashed bubble style"> |
+| `cloud` | <img src="docs/images/bubble-cloud.png" width="640" alt="the cloud bubble style"> |
+| `cloud2` | <img src="docs/images/bubble-cloud2.png" width="640" alt="the cloud2 bubble style"> |
 
-![네 가지 말풍선 스타일을 위에서 아래로](docs/images/bubble-styles.png)
-
-이 이미지는 실제 세션의 글자와 색을 다시 그린 것이며 스크린샷이 아닙니다. `cloud` 는 아치가 선 전체에 반복되어 긴 메시지에서 무겁습니다.
+이 이미지들은 실제 세션의 글자와 색을 다시 그린 것이며 스크린샷이 아닙니다. `cloud` 는 아치가 선 전체에 반복되어 긴 메시지에서 무겁습니다.
 
 ## 명령
 

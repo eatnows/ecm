@@ -130,16 +130,14 @@ claude plugin marketplace remove ecm   # optional: also forget the marketplace
 (every character is one cell wide in JetBrains Mono and Menlo). The quote line and the code block background are not
 affected.
 
-| Style | Lines |
+| Style | Look |
 | --- | --- |
-| `solid` (default) | `┌──┐` `│` `└──┘` |
-| `dashed` | rounded corners, dashes with a one-cell gap: `╭─ ─ ─╮`, `│` on every other row, `╰─ ─ ─╯` |
-| `cloud` | arches: `⎛∩∩⎞` `(` `)` `⎝∪∪⎠` |
-| `cloud2` | waves: `╭~~╮` `(` `)` `╰~~╯` |
+| `solid` (default) | <img src="docs/images/bubble-solid.png" width="640" alt="the solid bubble style"> |
+| `dashed` | <img src="docs/images/bubble-dashed.png" width="640" alt="the dashed bubble style"> |
+| `cloud` | <img src="docs/images/bubble-cloud.png" width="640" alt="the cloud bubble style"> |
+| `cloud2` | <img src="docs/images/bubble-cloud2.png" width="640" alt="the cloud2 bubble style"> |
 
-![The four bubble styles, one under the other](docs/images/bubble-styles.png)
-
-This image is a render of the text and colours of a real session, not a screenshot. `cloud` repeats its arches along the
+These images are renders of the text and colours of a real session, not a screenshot. `cloud` repeats its arches along the
 whole line, which is heavy on a long message.
 
 ## Commands
