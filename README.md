@@ -129,13 +129,13 @@ own margin) is cancelled with a negative margin.
 ## Copy (`/ecm copy`)
 
 Copy a message, a code block or a picture without selecting anything. Move the pointer over it and a small
-`📋` icon appears; press it. The icon is a lone glyph: where it sits tells what it copies.
+dim `◫` icon appears; press it. The icon is a lone glyph: where it sits tells what it copies.
 
 | Over | Icon | Puts on the clipboard |
 | --- | --- | --- |
-| your message / Claude's reply | `📋` on the row just below it, two cells in from its left (from its right corner for your bubble) | the raw text, markdown as written |
-| a code block of a reply | `📋` on the row just below the block | the code only: no fence lines, no language |
-| a picture | `📋` beside its fold line | the picture, as an image (PNG) |
+| your message / Claude's reply | `◫` on the row just below it, two cells in from its left (from its right corner for your bubble) | the raw text, markdown as written |
+| a code block of a reply | `◫` on the row just below the block | the code only: no fence lines, no language |
+| a picture | `◫` beside its fold line | the picture, as an image (PNG) |
 
 A toast says `copied …` or why it could not. Unlike dragging with the terminal's own selection, this copies the
 original text: no line breaks from wrapping, no bubble border, no `❯`/`⏺` marks.
@@ -150,9 +150,10 @@ original text: no line breaks from wrapping, no bubble border, no `❯`/`⏺` ma
 - Text goes through Claude Code's own clipboard path (`pbcopy`, or OSC 52 in a terminal that has it). Copying an
   image needs macOS: it writes the PNG to a temp file, hands it to `osascript` as `«class PNGf»` and deletes the
   file. It copies on the machine Claude Code runs on, so over SSH it is not your own clipboard.
-- The icon is an emoji on purpose: a plain symbol (`⧉`, U+29C9) counts as one cell but comes from a fallback font
-  whose glyph is wider, and under the pointer the terminal inverts a one-cell block, so it showed cut off. An emoji
-  is two cells everywhere.
+- The icon is `◫` with a space on each side, chosen because common monospace fonts (JetBrains Mono, Ghostty's
+  default, and Menlo) draw it themselves, one cell wide. An earlier icon, `⧉` (U+29C9), is in neither font: the
+  terminal fell back to another font whose glyph is wider than a cell, and under the pointer, where the terminal
+  inverts the icon's block, it showed cut off.
 - Limits: a code block inside a list or a quote is not a separate piece for the mod, so it has no icon of its own
   (use `/ecm copy code n`). Hover needs the terminal to report mouse movement to Claude Code; with a
   real mouse through Herdr it was not tested (only simulated movement), so if no icon appears use

@@ -40,12 +40,14 @@ const CELL_H = 16
 // Fallback sizes (longest side) when a converted PNG is still over MAX_BYTES.
 const SIZES = [1600, 1000, 600]
 // An absolute or ~ path to a picture; not the tail of a URL.
-// The copy icon. A clipboard emoji: the terminal and the engine both count it as exactly
-// two cells, so no font can draw it wider than the room it has. (The first icon, ⧉
-// U+29C9, is one cell by the count but comes from a fallback font whose glyph is wider;
-// under the pointer the terminal inverts a one-cell block and the glyph was cut off.)
-// A space on each side makes the inverted block four cells, a bigger target to press.
-const COPY_ICON = ' 📋 '
+// The copy icon: ◫ (U+25EB), a plain one-cell symbol, with a space on each side. It is a
+// glyph the terminal's own font has (JetBrains Mono, Ghostty's default, and Menlo both
+// draw it, advance 600 of 600 units with its ink inside the cell), so no fallback font
+// is involved. The first icon, ⧉ (U+29C9), is in neither: it fell back to a font whose
+// glyph is wider than a cell and, under the pointer, where the terminal inverts the
+// icon's block, it was cut off. The spaces make that block three cells (room to spare,
+// and a bigger target to press) and leave the colour to `dimColor`.
+const COPY_ICON = ' ◫ '
 // Equal width, so the engine's own `❯` and `⏺` marks line up under each other.
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
@@ -597,7 +599,7 @@ export const register: Register = on => {
     )
   })
 
-  // Copy icons: a lone 📋 under a message and under a code block, beside a picture. The raw text
+  // Copy icons: a lone ◫ under a message and under a code block, beside a picture. The raw text
   // (markdown as written, no wrapping, no border) goes on the clipboard. The icon
   // is a Box that is `display: none` until the pointer is over its keyed parent
   // (the terminal applies this itself, no hook runs), placed `absolute` so showing
