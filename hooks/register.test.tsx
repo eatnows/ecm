@@ -203,3 +203,86 @@ test('inside Herdr without the override, a toast says how to turn pictures on', 
   expect(toasts).toHaveLength(1)
   expect(toasts[0]).toMatch(/CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1/)
 })
+
+const RESULT = {
+  plugin: 'img',
+  surface: 'terminal',
+  component: 'ToolResult',
+  viewport: { columns: 100, rows: 40 },
+  props: {
+    tool_use_id: 'toolu_f',
+    tool: 'Read',
+    isErrored: false,
+    output: { type: 'image', file: { base64: PNG, type: 'image/png', originalSize: 1572 } },
+  },
+} as const
+
+test('a press folds a Read picture to one line and unfolds it', async ($, on) => {
+  engineRow(on)
+  const ui = await $.ui.mount(RESULT)
+
+  // Open by default: the fold line, then the picture.
+  expect((await ui.find({ type: 'Button' }))?.props.label).toBe('▾ image 800x400 — fold')
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+
+  await ui.press({ key: 'fold:r:toolu_f' })
+  expect((await ui.find({ type: 'Button' }))?.props.label).toBe('▸ image 800x400 — expand')
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine') // the row stays
+
+  await ui.press({ key: 'fold:r:toolu_f' })
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('/img fold and /img unfold reach every picture, and the band folds too', async ($, on) => {
+  engineRow(on)
+  on('command.register', () => ({ value: { command: 'img' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const run = (args: string) =>
+    $.command.run({
+      command: 'img',
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 100 },
+    })
+
+  await run('/x/a.png')
+  const band = await $.ui.mount(BAND)
+  await band.press({ key: 'fold:band' })
+  expect(await band.find({ type: 'Image' })).toBeUndefined()
+  expect(await band.find({ type: 'Button', key: 'hide' })).toBeDefined() // Hide stays
+  await band.press({ key: 'fold:band' })
+  expect(await band.find({ type: 'Image' })).toBeDefined()
+  await band.unmount()
+
+  await run('fold')
+  const folded = await $.ui.mount(RESULT)
+  expect(await folded.find({ type: 'Image' })).toBeUndefined()
+  // One picture opened by hand stays open while the rest are folded.
+  await folded.press({ key: 'fold:r:toolu_f' })
+  expect(await folded.find({ type: 'Image' })).toBeDefined()
+  await folded.unmount()
+
+  await run('unfold')
+  const open = await $.ui.mount(RESULT)
+  expect(await open.find({ type: 'Image' })).toBeDefined()
+  await open.unmount()
+})
+
+test('a fold kept by earlier code is read, one of another shape is not', async ($, on) => {
+  engineRow(on)
+  let kept: unknown = { shape: 'folded-1', value: { 'r:toolu_f': true } }
+  on('state.get', () => ({ value: { value: kept, version: 1 } }))
+
+  const same = await $.ui.mount(RESULT)
+  expect(await same.find({ type: 'Image' })).toBeUndefined()
+  await same.unmount()
+
+  kept = { shape: 'folded-0', value: { 'r:toolu_f': true } }
+  const other = await $.ui.mount(RESULT)
+  expect(await other.find({ type: 'Image' })).toBeDefined()
+  await other.unmount()
+})
