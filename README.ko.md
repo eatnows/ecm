@@ -49,11 +49,28 @@ claude plugin install ecm --marketplace eatnows/ecm
 
 ```sh
 claude plugin marketplace add eatnows/ecm
-claude plugin install ecm@eatnows-claude-mod
+claude plugin install ecm@ecm
 ```
 
-저장소는 `eatnows/ecm` 이지만 저장소가 선언하는 마켓플레이스 이름은 여전히 `eatnows-claude-mod` 입니다. `ecm@eatnows-claude-mod`, `marketplace update` / `remove`,
-아래 캐시 폴더에 쓰이는 이름이 이것입니다. 이전 저장소 주소(`eatnows/eatnows-claude-mod`)는 리다이렉트되어, 그 주소로 마켓플레이스를 추가해도 동작합니다.
+마켓플레이스 이름도 `ecm` 이라 플러그인은 `ecm@ecm` 으로 설치됩니다.
+
+**0.3.2 이전에 설치했나요?** 0.3.1 까지는 마켓플레이스 이름이 `eatnows-claude-mod` 였고 플러그인이 `ecm@eatnows-claude-mod` 로 보였습니다. 한 번만 옮기면 됩니다:
+
+```sh
+claude plugin uninstall ecm
+claude plugin marketplace remove eatnows-claude-mod
+claude plugin marketplace add eatnows/ecm
+claude plugin install ecm@ecm
+```
+
+저장해 둔 설정은 저절로 따라오지 않습니다. 설정은 마켓플레이스 이름별로 `~/.claude/plugins/store/ecm_<마켓플레이스>-<id>.json` 에 저장되고, 삭제해도 옛 파일은 그대로 남으며,
+새 설치는 기본값에서 시작합니다. 설정을 유지하려면 옛 파일을 새 이름으로 복사하세요(id 는 `ecm@ecm` 의 SHA-256 앞 16진수 12자리입니다):
+
+```sh
+cp ~/.claude/plugins/store/ecm_eatnows-claude-mod-d0fc068dd3ac.json ~/.claude/plugins/store/ecm_ecm-914ffb14a86d.json
+```
+
+(옛 파일의 `<id>` 는 `ls ~/.claude/plugins/store/` 로 보입니다.)
 
 ### 2. 확인
 
@@ -61,33 +78,33 @@ claude plugin install ecm@eatnows-claude-mod
 claude plugin list
 ```
 
-`ecm@eatnows-claude-mod` 가 버전과 `Status: enabled` 로 나옵니다. 세션에서 `/ecm` 만 입력하면 사용법 한 줄로 답합니다.
+`ecm@ecm` 가 버전과 `Status: enabled` 로 나옵니다. 세션에서 `/ecm` 만 입력하면 사용법 한 줄로 답합니다.
 
 ### 3. 업데이트
 
 ```sh
-claude plugin marketplace update eatnows-claude-mod
-claude plugin update ecm@eatnows-claude-mod
+claude plugin marketplace update ecm
+claude plugin update ecm@ecm
 ```
 
 그다음 Claude Code 를 다시 시작하거나, 실행 중인 세션에서 `/reload-plugins` 를 실행합니다.
 
 업데이트는 `.claude-plugin/plugin.json` 의 `version` 으로 인식합니다: 버전이 같은 새 커밋은 업데이트로 보지 않습니다. 잘 됐는지는 `claude plugin list` 에
-새 버전이 나오는지, `~/.claude/plugins/installed_plugins.json` 의 `ecm@eatnows-claude-mod` 에 새 `version` 과 `gitCommitSha` 가 기록되고
-`~/.claude/plugins/cache/eatnows-claude-mod/ecm/<버전>` 폴더가 생겼는지로 확인합니다.
+새 버전이 나오는지, `~/.claude/plugins/installed_plugins.json` 의 `ecm@ecm` 에 새 `version` 과 `gitCommitSha` 가 기록되고
+`~/.claude/plugins/cache/ecm/ecm/<버전>` 폴더가 생겼는지로 확인합니다.
 
 ### 4. 삭제
 
 ```sh
 claude plugin uninstall ecm
-claude plugin marketplace remove eatnows-claude-mod   # 선택: 마켓플레이스 등록도 지움
+claude plugin marketplace remove ecm   # 선택: 마켓플레이스 등록도 지움
 ```
 
 `claude plugin uninstall` 은 플러그인의 데이터 폴더도 지웁니다. 남기려면 `--keep-data` 를 붙이세요.
 
 ### 문제 해결
 
-- **`ecm is already at the latest version`**: 먼저 `claude plugin marketplace update eatnows-claude-mod` 를 실행하고 `claude plugin update ecm@eatnows-claude-mod` 를
+- **`ecm is already at the latest version`**: 먼저 `claude plugin marketplace update ecm` 를 실행하고 `claude plugin update ecm@ecm` 를
   다시 실행하세요. 그래도 같은 말이 나오면 저장소의 `version` 이 바뀌지 않은 것입니다.
 - **그림이 글자로만 보임**: [터미널](#터미널) 절을 보세요. Herdr 에서는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` 이 필요합니다.
 - **`/ecm` 이 반응 없음**: `claude plugin list` 에서 enabled 인지 확인하고 `/reload-plugins` 를 실행하거나 다시 시작하세요.

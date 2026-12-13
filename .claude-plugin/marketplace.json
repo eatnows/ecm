@@ -1,5 +1,5 @@
 {
-  "name": "eatnows-claude-mod",
+  "name": "ecm",
   "owner": {
     "name": "eatnows"
   },
@@ -8,7 +8,7 @@
     {
       "name": "ecm",
       "source": "./",
-      "description": "Claude Code mod collection by eatnows. Currently: picture display in the terminal (/ecm img), foldable."
+      "description": "Claude Code mod collection by eatnows: chat bubbles, copy icons, pictures in the transcript, a code block background."
     }
   ]
 }

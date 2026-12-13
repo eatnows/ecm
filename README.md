@@ -54,12 +54,31 @@ Or in two steps, adding the marketplace first:
 
 ```sh
 claude plugin marketplace add eatnows/ecm
-claude plugin install ecm@eatnows-claude-mod
+claude plugin install ecm@ecm
 ```
 
-The repository is `eatnows/ecm`, but the marketplace it declares is still named `eatnows-claude-mod`: that is the name in
-`ecm@eatnows-claude-mod`, in `marketplace update` / `remove`, and in the cache folder below. The old repository address
-(`eatnows/eatnows-claude-mod`) redirects: adding the marketplace from it still works.
+The marketplace is named `ecm` too, so the plugin installs as `ecm@ecm`.
+
+**Installed before 0.3.2?** Up to 0.3.1 the marketplace was named `eatnows-claude-mod` and the plugin showed as
+`ecm@eatnows-claude-mod`. Move over once:
+
+```sh
+claude plugin uninstall ecm
+claude plugin marketplace remove eatnows-claude-mod
+claude plugin marketplace add eatnows/ecm
+claude plugin install ecm@ecm
+```
+
+Saved settings do not follow by themselves: they are stored per marketplace name, in
+`~/.claude/plugins/store/ecm_<marketplace>-<id>.json`, and uninstalling leaves the old file in place. The new install
+starts from the defaults. To keep your settings, copy the old file to the new name (the id is the first 12 hex digits of
+the SHA-256 of `ecm@ecm`):
+
+```sh
+cp ~/.claude/plugins/store/ecm_eatnows-claude-mod-d0fc068dd3ac.json ~/.claude/plugins/store/ecm_ecm-914ffb14a86d.json
+```
+
+(The old file's `<id>` is shown by `ls ~/.claude/plugins/store/`.)
 
 ### 2. Check
 
@@ -67,36 +86,36 @@ The repository is `eatnows/ecm`, but the marketplace it declares is still named 
 claude plugin list
 ```
 
-It lists `ecm@eatnows-claude-mod` with its version and `Status: enabled`. In a session, `/ecm` alone answers with its
+It lists `ecm@ecm` with its version and `Status: enabled`. In a session, `/ecm` alone answers with its
 usage line.
 
 ### 3. Update
 
 ```sh
-claude plugin marketplace update eatnows-claude-mod
-claude plugin update ecm@eatnows-claude-mod
+claude plugin marketplace update ecm
+claude plugin update ecm@ecm
 ```
 
 Then restart Claude Code, or run `/reload-plugins` in a running session.
 
 An update is recognised by the `version` in `.claude-plugin/plugin.json`: a new commit with the same version is not an
 update. To confirm it worked, `claude plugin list` shows the new version, and `~/.claude/plugins/installed_plugins.json`
-has the new `version` and `gitCommitSha` for `ecm@eatnows-claude-mod`, with a folder
-`~/.claude/plugins/cache/eatnows-claude-mod/ecm/<version>`.
+has the new `version` and `gitCommitSha` for `ecm@ecm`, with a folder
+`~/.claude/plugins/cache/ecm/ecm/<version>`.
 
 ### 4. Uninstall
 
 ```sh
 claude plugin uninstall ecm
-claude plugin marketplace remove eatnows-claude-mod   # optional: also forget the marketplace
+claude plugin marketplace remove ecm   # optional: also forget the marketplace
 ```
 
 `claude plugin uninstall` also removes the plugin's data directory; add `--keep-data` to keep it.
 
 ### Troubleshooting
 
-- **`ecm is already at the latest version`**: run `claude plugin marketplace update eatnows-claude-mod` first, then
-  `claude plugin update ecm@eatnows-claude-mod` again. If it still says so, the repository's `version` has not changed.
+- **`ecm is already at the latest version`**: run `claude plugin marketplace update ecm` first, then
+  `claude plugin update ecm@ecm` again. If it still says so, the repository's `version` has not changed.
 - **Pictures show as text only**: see [Terminals](#terminals); in Herdr they need `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`.
 - **`/ecm` does nothing**: check `claude plugin list` shows it enabled, then run `/reload-plugins` or restart.
 - **Claude Code older than 2.1.275**: update Claude Code first.
