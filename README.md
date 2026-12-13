@@ -27,20 +27,66 @@ colours and code blocks stay as Claude Code draws them.
 
 ## Install
 
-In a Claude Code session:
+Requires Claude Code 2.1.275 or later. Commands starting with `/` go at a Claude Code prompt; the others in a shell.
+
+### 1. Install
 
 ```
 /plugin install ecm --marketplace eatnows/eatnows-claude-mod
 ```
 
-Answer `y` to add the marketplace, then pick a scope. From a shell:
+Answer `y` to add the marketplace, then pick a scope. The same from a shell:
 
-```
+```sh
 claude plugin install ecm --marketplace eatnows/eatnows-claude-mod
 ```
 
-It is active at once and in every session you start after. To update, run `/plugin update` after the repository's
-version changes (the current version is in `.claude-plugin/plugin.json`).
+Or in two steps, adding the marketplace first:
+
+```sh
+claude plugin marketplace add eatnows/eatnows-claude-mod
+claude plugin install ecm@eatnows-claude-mod
+```
+
+### 2. Check
+
+```sh
+claude plugin list
+```
+
+It lists `ecm@eatnows-claude-mod` with its version and `Status: enabled`. In a session, `/ecm` alone answers with its
+usage line.
+
+### 3. Update
+
+```sh
+claude plugin marketplace update eatnows-claude-mod
+claude plugin update ecm@eatnows-claude-mod
+```
+
+Then restart Claude Code, or run `/reload-plugins` in a running session.
+
+An update is recognised by the `version` in `.claude-plugin/plugin.json`: a new commit with the same version is not an
+update. To confirm it worked, `claude plugin list` shows the new version, and `~/.claude/plugins/installed_plugins.json`
+has the new `version` and `gitCommitSha` for `ecm@eatnows-claude-mod`, with a folder
+`~/.claude/plugins/cache/eatnows-claude-mod/ecm/<version>`.
+
+### 4. Uninstall
+
+```sh
+claude plugin uninstall ecm
+claude plugin marketplace remove eatnows-claude-mod   # optional: also forget the marketplace
+```
+
+`claude plugin uninstall` also removes the plugin's data directory; add `--keep-data` to keep it.
+
+### Troubleshooting
+
+- **`ecm is already at the latest version`**: run `claude plugin marketplace update eatnows-claude-mod` first, then
+  `claude plugin update ecm@eatnows-claude-mod` again. If it still says so, the repository's `version` has not changed.
+- **Pictures show as text only**: see [Terminals](#terminals); in Herdr they need `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`.
+- **`/ecm` does nothing**: check `claude plugin list` shows it enabled, then run `/reload-plugins` or restart.
+- **Claude Code older than 2.1.275**: update Claude Code first.
 
 ## Commands
 

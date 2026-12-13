@@ -23,20 +23,64 @@ Claude Code 가 그리는 줄을 대체하지 않습니다. 그 줄을 틀로 �
 
 ## 설치
 
-Claude Code 세션에서:
+Claude Code 2.1.275 이상이 필요합니다. `/` 로 시작하는 명령은 Claude Code 프롬프트에, 나머지는 셸에 입력합니다.
+
+### 1. 설치
 
 ```
 /plugin install ecm --marketplace eatnows/eatnows-claude-mod
 ```
 
-마켓플레이스 추가를 묻으면 `y` 로 답하고 범위를 고릅니다. 셸에서는:
+마켓플레이스 추가를 묻으면 `y` 로 답하고 범위를 고릅니다. 셸에서는 같은 명령입니다:
 
-```
+```sh
 claude plugin install ecm --marketplace eatnows/eatnows-claude-mod
 ```
 
-바로 적용되고 이후 시작하는 모든 세션에도 적용됩니다. 업데이트는 저장소의 버전이 바뀐 뒤 `/plugin update` 를 실행합니다(현재 버전은
-`.claude-plugin/plugin.json` 에 있습니다).
+마켓플레이스를 먼저 추가하는 두 단계로도 할 수 있습니다:
+
+```sh
+claude plugin marketplace add eatnows/eatnows-claude-mod
+claude plugin install ecm@eatnows-claude-mod
+```
+
+### 2. 확인
+
+```sh
+claude plugin list
+```
+
+`ecm@eatnows-claude-mod` 가 버전과 `Status: enabled` 로 나옵니다. 세션에서 `/ecm` 만 입력하면 사용법 한 줄로 답합니다.
+
+### 3. 업데이트
+
+```sh
+claude plugin marketplace update eatnows-claude-mod
+claude plugin update ecm@eatnows-claude-mod
+```
+
+그다음 Claude Code 를 다시 시작하거나, 실행 중인 세션에서 `/reload-plugins` 를 실행합니다.
+
+업데이트는 `.claude-plugin/plugin.json` 의 `version` 으로 인식합니다: 버전이 같은 새 커밋은 업데이트로 보지 않습니다. 잘 됐는지는 `claude plugin list` 에
+새 버전이 나오는지, `~/.claude/plugins/installed_plugins.json` 의 `ecm@eatnows-claude-mod` 에 새 `version` 과 `gitCommitSha` 가 기록되고
+`~/.claude/plugins/cache/eatnows-claude-mod/ecm/<버전>` 폴더가 생겼는지로 확인합니다.
+
+### 4. 삭제
+
+```sh
+claude plugin uninstall ecm
+claude plugin marketplace remove eatnows-claude-mod   # 선택: 마켓플레이스 등록도 지움
+```
+
+`claude plugin uninstall` 은 플러그인의 데이터 폴더도 지웁니다. 남기려면 `--keep-data` 를 붙이세요.
+
+### 문제 해결
+
+- **`ecm is already at the latest version`**: 먼저 `claude plugin marketplace update eatnows-claude-mod` 를 실행하고 `claude plugin update ecm@eatnows-claude-mod` 를
+  다시 실행하세요. 그래도 같은 말이 나오면 저장소의 `version` 이 바뀌지 않은 것입니다.
+- **그림이 글자로만 보임**: [터미널](#터미널) 절을 보세요. Herdr 에서는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` 이 필요합니다.
+- **`/ecm` 이 반응 없음**: `claude plugin list` 에서 enabled 인지 확인하고 `/reload-plugins` 를 실행하거나 다시 시작하세요.
+- **Claude Code 가 2.1.275 보다 낮음**: Claude Code 를 먼저 업데이트하세요.
 
 ## 명령
 
