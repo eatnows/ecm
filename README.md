@@ -111,7 +111,7 @@ claude ⏺ It is a screenshot of …
 
 Claude's text is **Claude's signature orange** (`#D97757`) and yours is a **neutral grey** (`#8A8A8A`), both picked to
 read on a dark and a light terminal. Claude's text is also marked by a bold bar, `▌` (a left half block, drawn by the
-terminal itself, no font involved). The labels, the quote line and the bubbles all use these same two colours and the
+terminal itself, no font involved); your bubble has its mirror, `▐`. The labels, the quote line and the bubbles all use these same two colours and the
 same bar, so they read as one design.
 
 ## Quote line (`/ecm quote`)
@@ -130,20 +130,20 @@ lines); the text sits two cells to its right and the engine's row is drawn as be
 ## Bubbles (`/ecm bubbles`)
 
 Your text on the right, Claude's on the left, like a chat app. The rows themselves are drawn by Claude Code as before
-and put inside the frame, so markdown, colours and code blocks stay.
+and put inside a plain rectangle, so markdown, colours and code blocks stay (including the `❯` Claude Code puts before a
+line you typed).
 
-- **Yours:** a thin grey frame with rounded corners.
 - **Claude's:** orange. The left edge is the bold `▌` bar (the same bar as the quote line); the top, bottom and right
-  are thin lines with rounded corners on the right.
-- **Rounder corners:** a corner is a small staircase of two rows (`╭╯` over `│`) instead of a single `╭`, which looks
-  rounder. A message of a single line is only three rows tall, so it keeps the single corner.
+  are thin lines.
+- **Yours:** grey. The right edge is the bold `▐` bar, the mirror of Claude's; the top, bottom and left are thin lines.
+- **No line on the bar's side:** the bar stands where that line would be, the whole height (top and bottom rows
+  included), so the two never double up.
 
 ```
- ╭──────────────╮     ───────────────╮
-╭╯ ❯ a longer    ╰╮    ▌ ⏺ Claude's    ╰╮
-│    message      │    ▌   reply        │
-╰╮               ╭╯    ▌              ╭╯
- ╰──────────────╯     ───────────────╯
+▌──────────────┐        ┌──────────────▐
+▌ ⏺ Claude's    │        │ ❯ your         ▐
+▌   reply       │        │   message      ▐
+▌──────────────┘        └──────────────▐
 ```
 
 - `/ecm bubbles on` · `/ecm bubbles off` · `/ecm bubbles` (shows the state). **Off by default**, and the
@@ -156,15 +156,13 @@ and put inside the frame, so markdown, colours and code blocks stay.
   summaries and pictures are drawn as before (pictures stay under the reply, outside the frame).
 - Narrower than 40 columns, bubbles are not drawn.
 
-How it is drawn, and the limits: Claude Code has no per-side or rounder border, so the frame is built from pieces laid
-over a borderless box: lines (`─ │`), arcs (`╭ ╮ ╰ ╯`) and the half block, all drawn by the terminal itself, so no
-font is involved (no powerline curves or other font-dependent symbols). A piece's blank cells are transparent, which is
-why there is no border underneath to rub out. Whether a message is one line is *estimated* from its text, so a
-message that wraps unexpectedly can show a corner out of place (never over text: the corners sit where no text goes).
-Claude Code draws its reply row at full width, so Claude's bubble width is also estimated from the reply's text (wide
-characters such as Hangul count as two cells); a markdown table or an emoji the estimate misjudges may wrap inside its
-frame. A bubble has no fill colour or tail. The frame's rows add two to a message's height, and the blank row Claude
-Code puts above a message is cancelled with a negative margin.
+How it is drawn, and the limits: Claude Code's `Box` can only draw a border on all four sides, so the rectangle is built
+from pieces laid over a borderless box: lines (`─ │`), square corners (`┌ ┐ └ ┘`) and the half blocks, all drawn by the
+terminal itself, so no font is involved. Claude Code draws its reply row at full width, so Claude's bubble width is
+*estimated* from the reply's text (wide characters such as Hangul count as two cells); a markdown table or an emoji the
+estimate misjudges may wrap inside its frame. A bubble has no fill colour or tail. The frame's rows add two to a
+message's height, and the blank row Claude Code puts above a message is cancelled with a negative margin. The half
+block fills half a cell, so the thin top and bottom lines start half a cell after the bar.
 
 ## Copy (`/ecm copy`)
 

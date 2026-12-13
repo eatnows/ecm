@@ -307,9 +307,9 @@ const rowTexts = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
     findAll: (q: { type: string }) => Promise<{ text?: string }[]>
     unmount: () => Promise<void>
   }
-  // The quote line, a bubble's frame and its bar (box-drawing characters and ▌ only) are decoration,
+  // The quote line and a bubble's frame and bar (box-drawing characters and ▌ ▐ only) are decoration,
   // not one of the row's texts; a text of blanks (a label's indent) is still one.
-  const isDecoration = (text?: string) => /^[ \n]*[─│╭╮╰╯▌][ ─│╭╮╰╯▌\n]*$/.test(text ?? '')
+  const isDecoration = (text?: string) => /^[ \n]*[─│┌┐└┘▌▐][ ─│┌┐└┘▌▐\n]*$/.test(text ?? '')
   const found = (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(text => !isDecoration(text))
   await ui.unmount()
 
@@ -422,9 +422,9 @@ test('the band\'s fold and hide buttons take a hotkey; the rows in the transcrip
   await row.unmount()
 })
 
-// What a row draws as a bubble: the frame's colour and corners (its pieces are Texts of box-drawing
-// characters), Claude's left bar, the padding of the Box around the engine row, which side it sits on,
-// and the spacer that sets its width.
+// What a row draws as a bubble: the colour of its rectangle's lines, the bold bar that stands for the edge
+// it has no line on (the character and its colour), which corner it has on the far side, the padding
+// that leaves the bar and the line room, which side the bubble sits on, and the spacer that sets its width.
 const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row: unknown) => {
   const ui = (await $.ui.mount(row as never)) as {
     findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown>; text?: string }[]>
@@ -434,12 +434,13 @@ const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
   const texts = await ui.findAll({ type: 'Text' })
   await ui.unmount()
   const frame = boxes.find(b => b.paddingY === 1)
+  const bar = texts.find(t => t.text?.startsWith('▌') || t.text?.startsWith('▐'))
 
   return {
     color: texts.find(t => t.text?.startsWith('─'))?.props.color,
-    // Two rows of corner (a staircase) for a bubble of two lines or more, one for a single line.
-    corners: texts.some(t => t.text === '╮ \n╰╮') ? 'round2' : texts.some(t => t.text === '╮') ? 'round1' : undefined,
-    bar: texts.find(t => t.text?.startsWith('▌'))?.props.color,
+    bar: bar === undefined ? undefined : { char: bar.text?.[0], color: bar.props.color },
+    // The corners are on the side that has a line (the bar's side, ▌ left or ▐ right, has none).
+    corners: texts.some(t => t.text === '┐') ? 'right' : texts.some(t => t.text === '┌') ? 'left' : undefined,
     padLeft: frame?.paddingLeft ?? frame?.paddingX,
     padRight: frame?.paddingRight ?? frame?.paddingX,
     side: boxes.find(b => b.justifyContent !== undefined)?.justifyContent,
@@ -466,7 +467,7 @@ test('bubbles: yours on the right, Claude\'s on the left, only when asked', asyn
       origin: { kind: 'composer' },
       presentation: { isFullscreen: false, columns: 100 },
     })
-  const user = (text = 'hello', columns = 100) => ({ ...USER, viewport: { columns, rows: 40 }, props: { ...USER.props, text } })
+  const user = (columns = 100) => ({ ...USER, viewport: { columns, rows: 40 } })
   const reply = (text: string, columns = 100) => ({ ...REPLY, viewport: { columns, rows: 40 }, props: { text, isFirstOfReply: true } })
 
   // Off by default: no bubble.
@@ -476,35 +477,37 @@ test('bubbles: yours on the right, Claude\'s on the left, only when asked', asyn
   expect((await run('bubbles on')).text).toBe('bubbles on')
   expect(stored).toBe(true) // kept across sessions
 
-  // Yours: a thin grey frame, pushed right, a 30% spacer on its left, three cells of padding each side
-  // (the corners' room). One line: single corners.
+  // Yours: a thin grey rectangle with NO line on its right: the bold grey bar ▐ (the mirror of Claude's ▌)
+  // stands there, the whole height. Thin lines and corners (┌ └) on the other three sides. Pushed right,
+  // a 30% spacer on its left, two cells of padding each side.
   expect(await bubbleOf($, user())).toEqual({
-    color: '#8A8A8A', corners: 'round1', bar: undefined, padLeft: 3, padRight: 3, side: 'flex-end', spacer: '30%',
+    color: '#8A8A8A', bar: { char: '▐', color: '#8A8A8A' }, corners: 'left',
+    padLeft: 2, padRight: 2, side: 'flex-end', spacer: '30%',
   })
-  // Two lines, or one that would wrap (80 cells + the mark and padding is over 70% of 100): rounder corners.
-  expect((await bubbleOf($, user('a\nb'))).corners).toBe('round2')
-  expect((await bubbleOf($, user('x'.repeat(80)))).corners).toBe('round2')
 
-  // Claude's: orange, pushed left, with a bold ▌ bar of the same orange for its left edge; two cells of
-  // padding there (the bar and a blank) and three on the right; the spacer on its right sets the width.
-  // 'hi' is 2 cells + the mark (2) + padding (5) = 9, so 100 - 9 = 91 are left over.
+  // Claude's: orange, NO line on its left: the bold orange bar ▌ stands there. Lines and corners (┐ ┘) on
+  // the other three sides. Pushed left; the spacer on its right sets the width. 'hi' is 2 cells + the mark (2)
+  // + padding (4) = 8, so 100 - 8 = 92 are left over.
   expect(await bubbleOf($, reply('hi'))).toEqual({
-    color: '#D97757', corners: 'round1', bar: '#D97757', padLeft: 2, padRight: 3, side: 'flex-start', spacer: 91,
+    color: '#D97757', bar: { char: '▌', color: '#D97757' }, corners: 'right',
+    padLeft: 2, padRight: 2, side: 'flex-start', spacer: 92,
   })
-  expect((await bubbleOf($, reply('a\nb'))).corners).toBe('round2')
-  // Hangul is two cells a character: 4 + 7 = 11, so 89.
-  expect((await bubbleOf($, reply('안녕'))).spacer).toBe(89)
+  // Hangul is two cells a character: 4 + 6 = 10, so 90.
+  expect((await bubbleOf($, reply('안녕'))).spacer).toBe(90)
   // The longest line counts, and a long text stops at 80% of the width: 20 left over.
-  expect((await bubbleOf($, reply('short\n' + 'x'.repeat(30)))).spacer).toBe(100 - 37)
+  expect((await bubbleOf($, reply('short\n' + 'x'.repeat(30)))).spacer).toBe(100 - 36)
   expect((await bubbleOf($, reply('x'.repeat(500)))).spacer).toBe(20)
 
   // Too narrow, a summary, or a notification / other session / trigger: no bubble.
-  expect((await bubbleOf($, user('hello', 30))).color).toBeUndefined()
+  expect((await bubbleOf($, user(30))).color).toBeUndefined()
   expect((await bubbleOf($, reply('hi', 30))).color).toBeUndefined()
   expect((await bubbleOf($, { ...reply('hi'), props: { text: 's', isFirstOfReply: true, isSummary: true } })).color).toBeUndefined()
   for (const origin of [{ kind: 'task-notification' }, { kind: 'peer' }, { kind: 'scheduled-trigger' }] as const) {
     expect((await bubbleOf($, { ...user(), props: { ...USER.props, origin } })).color).toBeUndefined()
   }
+
+  // The engine's own row stays inside, its mark and all: your prompt's `❯` is the engine's, left as it is.
+  expect(await rowTexts($, user())).toEqual(['engine'])
 
   // With bubbles on, the you/claude labels step aside: a bubble already says who spoke.
   await run('labels on')
@@ -541,21 +544,22 @@ test('one design language: Claude is orange and yours is grey, in the labels, th
 
     return found
   }
+  const user = { ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } }
 
   // The labels (when on) and the quote line (bubbles off): the same orange for Claude, the same grey for you.
   await runEcm($, 'labels on')
   const claude = await colorsOf(replyRow('hi'))
   expect(claude.find(([text]) => text === 'claude ')?.[1]).toBe('#D97757')
   expect(claude.find(([text]) => text?.startsWith('▌'))?.[1]).toBe('#D97757') // the quote line
-  const you = await colorsOf({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })
-  expect(you.find(([text]) => text === 'you    ')?.[1]).toBe('#8A8A8A')
+  expect((await colorsOf(user)).find(([text]) => text === 'you    ')?.[1]).toBe('#8A8A8A')
 
-  // The same bar character, the same orange, as Claude's bubble's left edge (bubbles on, no quote line).
+  // Bubbles on: Claude's bubble is orange with the same ▌ bar; yours is grey with its mirror ▐, the same grey.
   await runEcm($, 'labels off')
   await runEcm($, 'bubbles on')
-  const bubble = await colorsOf({ ...replyRow('hi'), viewport: { columns: 100, rows: 40 } })
-  expect(bubble.find(([text]) => text?.startsWith('▌'))?.[1]).toBe('#D97757')
-  expect(bubble.find(([text]) => text?.startsWith('─'))?.[1]).toBe('#D97757')
+  const mine = await bubbleOf($, user)
+  const hers = await bubbleOf($, { ...replyRow('hi'), viewport: { columns: 100, rows: 40 } })
+  expect([hers.color, hers.bar]).toEqual(['#D97757', { char: '▌', color: '#D97757' }])
+  expect([mine.color, mine.bar]).toEqual(['#8A8A8A', { char: '▐', color: '#8A8A8A' }])
 })
 
 // ---- copy -----------------------------------------------------------------
@@ -1029,7 +1033,7 @@ test('the quote line: a saved off is restored; bubbles take its place; labels si
   // Bubbles on: no line down the reply; Claude's bubble has the same bar as its left edge instead.
   await runEcm($, 'bubbles on')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
-  expect((await bubbleOf($, replyRow('hi'))).bar).toBe('#D97757') // the bubble's heavier left edge instead
+  expect((await bubbleOf($, replyRow('hi'))).bar).toEqual({ char: '▌', color: '#D97757' }) // the bubble's left edge instead
   await runEcm($, 'bubbles off')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
 
