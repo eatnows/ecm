@@ -748,9 +748,43 @@ const dashLine = (unit: string, n: number) => {
 //    ▄──────┐        ┌──────▄
 //    ▊ text │        │ text ▎        (▎ is drawn inverse: the bar is its right 6/8)
 //    ▀──────┘        └──────▀
-const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', content: unknown, lines: BubbleLines = BUBBLE_STYLES.solid!, width = 500) => {
+//
+// `edgeIcons` puts the copy icons on the bottom line, at the end by the bar (the left for Claude, the right for you): a
+// slot between the line's pieces that shows only while the pointer is over the bubble (or always, with `always`).
+// `hoverKey` makes the whole frame, thin lines included, the hover scope, so the pointer can go from the text to an icon
+// on the line and the icons stay.
+type EdgeIcons = { node: unknown; mode: CopyMode }
+const bubbleFrame = (
+  ui: Elements,
+  color: string,
+  side: 'left' | 'right',
+  content: unknown,
+  lines: BubbleLines = BUBBLE_STYLES.solid!,
+  width = 500,
+  edgeIcons?: EdgeIcons,
+  hoverKey?: string,
+) => {
   const { Box, Text } = ui
   const bar = BARS[side]
+  const run = (up: boolean) => (
+    <Box width={0} flexGrow={1} height={1} overflow="hidden">
+      <Text color={color}>{(up ? lines.top : lines.bottom).repeat(500)}</Text>
+    </Box>
+  )
+  // The icons' slot is a Box the terminal reveals under the pointer (`display: none` until then, so it takes no room and
+  // the line runs on unbroken): the icons with a blank on each side. Shown, it takes its width from the line, which is a clipped
+  // run that gives way, so the bubble's width and every other cell stay where they are. No absolute piece.
+  const slot = (icons: EdgeIcons, extraRight = 0) => (
+    <Box
+      flexShrink={0}
+      paddingLeft={1}
+      paddingRight={1 + extraRight}
+      display={icons.mode === 'always' ? 'flex' : 'none'}
+      {...(icons.mode === 'hover' ? { hover: { display: 'flex' } } : {})}
+    >
+      {icons.node as never}
+    </Box>
+  )
   const corner = (up: boolean) => (side === 'left' ? (up ? lines.tr : lines.br) : up ? lines.tl : lines.bl)
   const edge = (up: boolean) => {
     // A bar with caps (`full`, `line`) keeps them; the 75% bar has none, so the line itself runs across its column.
@@ -759,21 +793,54 @@ const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', conten
     const turn = <Text color={color}>{corner(up)}</Text>
     // A dashed line is drawn whole (the cells over the bar's column included), cut to the frame's width less the corner.
     if (lines.dash !== undefined) {
-      const dashes = (
+      const whole = dashLine(lines.dash, width - 1)
+      if (up || edgeIcons === undefined) {
+        const dashes = (
+          <Box width={0} flexGrow={1} height={1} overflow="hidden">
+            <Text color={color}>{whole}</Text>
+          </Box>
+        )
+
+        return <Box>{side === 'left' ? dashes : turn}{side === 'left' ? turn : dashes}</Box>
+      }
+      // With the icons' slot the bottom line is three pieces: the cell over the bar's column, the slot, and the run to the
+      // corner. Slot hidden, they make the same whole line. Shown, the run is cut at its end. Yours is cut next to the slot
+      // (a blank there, so any cut will do). Claude's is cut next to the corner, and the pattern is a dash on every other
+      // cell counted from that corner: with the slot seven cells wide the cut leaves a gap against the corner, so the slot is
+      // one cell wider on its right (eight) and the line ends with a dash against the corner, as when it is whole.
+      const slotted = slot(edgeIcons, side === 'left' ? 1 : 0)
+      const piece = (text: string) => (
         <Box width={0} flexGrow={1} height={1} overflow="hidden">
-          <Text color={color}>{dashLine(lines.dash, width - 1)}</Text>
+          <Text color={color}>{text}</Text>
         </Box>
       )
 
-      return <Box>{side === 'left' ? dashes : turn}{side === 'left' ? turn : dashes}</Box>
+      return side === 'left' ? (
+        <Box>
+          <Text color={color}>{whole.slice(0, 1)}</Text>
+          {slotted}
+          {piece(whole.slice(1))}
+          {turn}
+        </Box>
+      ) : (
+        <Box>
+          {turn}
+          {piece(whole.slice(0, -1))}
+          {slotted}
+          <Text color={color}>{whole.slice(-1)}</Text>
+        </Box>
+      )
     }
+
+    // The bottom line, with the icons' slot at the bar's end: right after Claude's bar cap, right before yours.
+    const icons = !up && edgeIcons !== undefined ? slot(edgeIcons) : null
 
     return (
       <Box>
         {side === 'left' ? cap : turn}
-        <Box width={0} flexGrow={1} height={1} overflow="hidden">
-          <Text color={color}>{(up ? lines.top : lines.bottom).repeat(500)}</Text>
-        </Box>
+        {side === 'left' ? icons : null}
+        {run(up)}
+        {side === 'left' ? null : icons}
         {side === 'left' ? turn : cap}
       </Box>
     )
@@ -787,7 +854,7 @@ const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', conten
   )
 
   return (
-    <Box flexDirection="column" flexShrink={1}>
+    <Box flexDirection="column" flexShrink={1} {...(hoverKey !== undefined ? { key: hoverKey } : {})}>
       {edge(true)}
       <Box>
         {side === 'left' ? barColumn(ui, color, 'left', false) : far}
@@ -800,6 +867,32 @@ const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', conten
     </Box>
   )
 }
+
+// What a bubble's bottom line gets: the icons and when they show, or nothing with icons off.
+const edgeIconsOf = async ($: Call, ui: Elements, id: string, text: string, side: 'left' | 'right'): Promise<EdgeIcons | undefined> => {
+  const mode = await copyMode($)
+
+  return mode === 'off' ? undefined : { node: await messageIcons($, ui, id, text, side), mode }
+}
+
+// A message's two icons, the copy icon and the card icon, side by side.
+const messageIcons = async ($: Call, ui: Elements, id: string, text: string, side: 'left' | 'right') => {
+  const { Box } = ui
+  const glyph = await copyGlyphOf($)
+  const isPicture = await picturesDrawn($)
+
+  return (
+    <Box gap={isPicture ? 1 : 0}>
+      {iconButton(ui, `copy:${id}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, text, side === 'left' ? 'the reply' : 'your message', surface))}
+      {iconButton(ui, `card:${id}`, CARD_ICON_PNG, CARD_ICON_HOT_PNG, CARD_GLYPH, isPicture, () => copyCard($, text, side))}
+    </Box>
+  )
+}
+
+// Does a message get a bubble (and so its icons on the bubble's bottom line)? Yours: what you typed; Claude's: any reply
+// with text that is not a summary. Both only with bubbles on and a window wide enough.
+const yoursBubbled = ($: Call, e: { props: { origin: { kind: string }; text: string }; viewport?: { columns?: number } }) =>
+  isTyped(e.props.origin.kind, e.props.text) && isBubbled($, e.viewport?.columns)
 
 const copyMode = async ($: Call): Promise<CopyMode> => (await read($, copyIcons)) as CopyMode
 
@@ -1213,19 +1306,15 @@ export const register: Register = on => {
   // It is an ordinary child of that row, not an `absolute` piece, which the terminal
   // misplaces when the row is partly scrolled off. `align` is the side it sits on, two
   // cells in.
-  // The icons sit against the wall: the left edge of Claude's message, the right edge of yours. A picture needs no room
-  // (its bar column is cut off, see `iconButton`); a glyph on the right may spill past its cell, so it keeps one cell from
-  // the wall.
+  // This row is for a message with no bubble (bubbles off, or a window too narrow) and for a code block. A bubble puts the
+  // message's icons on its own bottom line instead (`messageIcons`, `bubbleFrame`), so it reserves no row for them.
   const iconRow = (
     { Box }: Elements,
     mode: CopyMode,
-    align: 'left' | 'right',
-    isPicture: boolean,
     button: unknown,
   ) => (
-    <Box height={1} justifyContent={align === 'right' ? 'flex-end' : 'flex-start'}>
+    <Box height={1}>
       <Box
-        {...(align === 'right' && !isPicture ? { marginRight: 1 } : {})}
         display={mode === 'always' ? 'flex' : 'none'}
         {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}
       >
@@ -1236,48 +1325,30 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     const mode = await copyMode($)
-    if (e.props.origin.kind !== 'composer' || mode === 'off' || !hasText(e.props.text)) return next(e)
+    if (e.props.origin.kind !== 'composer' || mode === 'off' || !hasText(e.props.text) || (await yoursBubbled($, e))) return next(e)
 
     const ui = $.ui.resolve(e)
-    const { Box, Button } = ui
-    const text = e.props.text
-    const glyph = await copyGlyphOf($)
-    const isPicture = await picturesDrawn($)
-    // A bubble ends at the right edge, so its icon sits under its right corner; a plain row, under its start.
-    const isBubble = await isBubbled($, e.viewport?.columns)
+    const { Box } = ui
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {iconRow(ui, mode, isBubble ? 'right' : 'left', isPicture, (
-          <Box gap={isPicture ? 1 : 0}>
-            {iconButton(ui, `copy:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, text, 'your message', surface))}
-            {iconButton(ui, `card:${e.requestId}`, CARD_ICON_PNG, CARD_ICON_HOT_PNG, CARD_GLYPH, isPicture, () => copyCard($, text, 'right'))}
-          </Box>
-        ))}
+        {iconRow(ui, mode, await messageIcons($, ui, e.requestId, e.props.text, 'right'))}
       </Box>
     )
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const mode = await copyMode($)
-    if (e.props.isSummary === true || mode === 'off' || !hasText(e.props.text)) return next(e)
+    if (e.props.isSummary === true || mode === 'off' || !hasText(e.props.text) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
     const ui = $.ui.resolve(e)
-    const { Box, Button } = ui
-    const text = e.props.text
-    const glyph = await copyGlyphOf($)
-    const isPicture = await picturesDrawn($)
+    const { Box } = ui
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {iconRow(ui, mode, 'left', isPicture, (
-          <Box gap={isPicture ? 1 : 0}>
-            {iconButton(ui, `copy:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, text, 'the reply', surface))}
-            {iconButton(ui, `card:${e.requestId}`, CARD_ICON_PNG, CARD_ICON_HOT_PNG, CARD_GLYPH, isPicture, () => copyCard($, text, 'left'))}
-          </Box>
-        ))}
+        {iconRow(ui, mode, await messageIcons($, ui, e.requestId, e.props.text, 'left'))}
       </Box>
     )
   })
@@ -1304,7 +1375,7 @@ export const register: Register = on => {
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {body}
-        {iconRow(ui, mode, 'left', isPicture, (
+        {iconRow(ui, mode, (
           <Box gap={isPicture ? 1 : 0}>
             {iconButton(ui, `copycode:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, source, 'the code', surface))}
           </Box>
@@ -1397,7 +1468,7 @@ export const register: Register = on => {
     return (
       <Box justifyContent="flex-end" paddingRight={1}>
         <Box width={spacer} flexShrink={0} />
-        {bubbleFrame(ui, USER_COLOR, 'right', await next(e), await bubbleLines($), columns - 1 - spacer) as never}
+        {bubbleFrame(ui, USER_COLOR, 'right', await next(e), await bubbleLines($), columns - 1 - spacer, await edgeIconsOf($, ui, e.requestId, e.props.text, 'right'), `hvb:${e.requestId}`) as never}
       </Box>
     )
   })
@@ -1415,7 +1486,7 @@ export const register: Register = on => {
 
     return (
       <Box justifyContent="flex-start">
-        {bubbleFrame(ui, CLAUDE_COLOR, 'left', await next(e), await bubbleLines($), columns - spacer) as never}
+        {bubbleFrame(ui, CLAUDE_COLOR, 'left', await next(e), await bubbleLines($), columns - spacer, await edgeIconsOf($, ui, e.requestId, e.props.text, 'left'), `hvb:${e.requestId}`) as never}
         <Box width={spacer} flexShrink={0} />
       </Box>
     )

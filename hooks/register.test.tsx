@@ -458,7 +458,7 @@ const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
     absolute: boxes.filter(b => b.position === 'absolute').length,
     padding: content?.paddingX,
     side: boxes.find(b => b.justifyContent !== undefined)?.justifyContent,
-    spacer: boxes.find(b => b.flexShrink === 0 && b.flexDirection === undefined)?.width,
+    spacer: boxes.find(b => b.flexShrink === 0 && b.flexDirection === undefined && b.display === undefined)?.width,
   }
 }
 
@@ -668,7 +668,7 @@ const iconOf = async (ui: Mounted, key: string) => {
   // The icon's own Box is the one with a display; the row it sits in is one cell tall and is the same
   // whether or not the icon shows.
   const icon = boxes.find(b => b.display !== undefined)
-  const row = boxes.find(b => b.height === 1 && b.justifyContent !== undefined)
+  const row = boxes.find(b => b.height === 1 && b.width === undefined && b.flexGrow === undefined)
 
   return {
     hasButton: button !== undefined,
@@ -676,7 +676,6 @@ const iconOf = async (ui: Mounted, key: string) => {
     display: icon?.display,
     marginLeft: icon?.marginLeft,
     marginRight: icon?.marginRight,
-    align: row?.justifyContent,
     hasRow: row !== undefined,
     // No absolute piece anywhere: the terminal misplaces one in a row that is partly scrolled off.
     absolute: boxes.filter(b => b.position === 'absolute').length,
@@ -731,7 +730,6 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   // Below the message, on a row of its own, against the left wall (a picture is pulled back over its focus column).
   // Nothing covered. It is an ordinary child of that row, not an absolute piece, which the terminal misplaces when the
   // row is partly scrolled off.
-  expect(icon.align).toBe('flex-start')
   expect(icon.marginLeft).toBeUndefined()
   expect(icon.absolute).toBe(0)
   expect(icon.hasRow).toBe(true) // the row is reserved, so showing the icon moves nothing
@@ -785,32 +783,114 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   expect((await runEcm($, 'copy icons sideways')).text).toMatch(/copy icons are hover: \/ecm copy icons hover\|always\|off/)
 })
 
-test('with a bubble the icon sits under its corner; saved settings are restored', async ($, on) => {
+// With a bubble the icons are on its bottom line, at the end by the bar: Claude's on the left, right after the bar's cap;
+// yours on the right, right before the bar's cap. The slot is a piece of the line (a flow Box between its pieces), so no row
+// is reserved for it; the whole frame is the hover scope, so the pointer can reach an icon on the line without losing it.
+const edgeOf = async (ui: Mounted) => {
+  const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  const slot = boxes.findIndex(b => b.paddingLeft === 1 && b.display !== undefined)
+  const runs = boxes.map((b, i) => (b.width === 0 ? i : -1)).filter(i => i >= 0) // the top line's run, then the bottom line's
+
+  return {
+    boxes,
+    slot: boxes[slot],
+    hasSlot: slot >= 0,
+    // Where the slot sits in the bottom line: before its run (the bar is on the left) or after it (on the right).
+    side: slot < 0 ? undefined : slot < runs[1]! ? 'left' : 'right',
+    scope: boxes.find(b => typeof b.key === 'string' && b.key.startsWith('hvb:'))?.key,
+    rows: boxes.filter(b => b.height === 1 && b.width === undefined && b.flexGrow === undefined).length,
+    absolute: boxes.filter(b => b.position === 'absolute').length,
+  }
+}
+
+test('with a bubble the icons sit on its bottom line, at the bar: Claude left, yours right; saved settings are restored', async ($, on) => {
   engineRow(on)
   // An earlier session saved 'always' and bubbles on.
   copyWorld(on, { copy: 'always', bubbles: true })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
 
-  // The icon is under the bubble, not on it: a bubble starts at the left edge, so Claude's icon is two
-  // cells in from the left; yours ends at the right edge, so two in from the right. A restored 'always'
-  // shows at once.
+  // A restored 'always' shows at once.
   let ui = await mount(replyRow('x'.repeat(40)))
-  const reply = await iconOf(ui, 'copy:m1')
-  expect(reply.display).toBe('flex')
-  expect(reply.align).toBe('flex-start')
-  expect(reply.marginLeft).toBeUndefined() // against the wall
+  let edge = await edgeOf(ui)
+  expect((await iconOf(ui, 'copy:m1')).hasButton).toBe(true)
+  expect((await iconOf(ui, 'card:m1')).hasButton).toBe(true)
+  expect(edge.slot?.display).toBe('flex')
+  expect(edge.side).toBe('left')
+  expect(edge.scope).toBe('hvb:m1') // the whole frame is the hover scope, the lines as well as the text
+  expect(edge.rows).toBe(0) // no row of its own is reserved: the bubble is two rows shorter than a plain row's icon row
+  expect(edge.absolute).toBe(0) // a flow piece, not placed by offset
   await ui.unmount()
   ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })
-  const mine = await iconOf(ui, 'copy:u1')
-  expect(mine.align).toBe('flex-end')
-  expect(mine.marginRight).toBe(1) // a glyph keeps a cell from the right wall: a fallback font may spill past its cell
-  expect(mine.marginLeft).toBeUndefined()
+  edge = await edgeOf(ui)
+  expect((await iconOf(ui, 'copy:u1')).hasButton).toBe(true)
+  expect(edge.slot?.display).toBe('flex')
+  expect(edge.side).toBe('right')
+  expect(edge.scope).toBe('hvb:u1')
+  expect(edge.rows).toBe(0)
   await ui.unmount()
 
-  // Too narrow for a bubble: yours is a plain row again, so its icon is under its start.
+  // Too narrow for a bubble: yours is a plain row again, so its icons are on the reserved row under it, at its start.
   ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 30, rows: 40 } })
-  expect((await iconOf(ui, 'copy:u1')).align).toBe('flex-start')
+  edge = await edgeOf(ui)
+  expect(edge.hasSlot).toBe(false)
+  expect(edge.rows).toBe(1)
+  expect((await iconOf(ui, 'copy:u1')).hasButton).toBe(true)
+  await ui.unmount()
+})
+
+test('the bottom line\'s icons: hidden until the pointer, never absolute, off with icons off, for every style', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on, { bubbles: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
+  const mine = { ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } }
+
+  // Hover (the default): the slot is `display: none` and a hover reveals it, so it takes no room and the line runs
+  // on unbroken until the pointer is over the bubble.
+  for (const style of ['solid', 'dashed', 'cloud', 'cloud2']) {
+    await runEcm($, `bubbles style ${style}`)
+    for (const row of [replyRow('hi'), mine]) {
+      const ui = await mount(row)
+      const edge = await edgeOf(ui)
+      expect(edge.slot).toMatchObject({ display: 'none', flexShrink: 0, paddingLeft: 1 })
+      expect(edge.absolute).toBe(0)
+      // The line is still its two clipped runs, the bottom one as long as the row is wide, so a shown slot makes it shorter.
+      const runs = edge.boxes.filter(b => b.width === 0)
+      expect(runs.length).toBe(2)
+      for (const run of runs) expect(run).toMatchObject({ flexGrow: 1, height: 1, overflow: 'hidden' })
+      await ui.unmount()
+    }
+  }
+
+  // A dashed bottom line with the slot is three pieces (the cell over the bar's column, the slot, the run to the corner) that
+  // make the same whole line as the top one when the slot is hidden: a dash at each end, the pattern unbroken.
+  await runEcm($, 'bubbles style dashed')
+  for (const [row, isClaude] of [[replyRow('hi'), true], [mine, false]] as const) {
+    const ui = (await $.ui.mount(row as never)) as unknown as Mounted
+    const texts = ((await ui.findAll({ type: 'Text' })) as unknown as { text?: string }[]).map(t => t.text ?? '').filter(t => /^[─ ]+$/.test(t))
+    await ui.unmount()
+    const [top, ...bottom] = texts as [string, ...string[]]
+    expect(bottom.length).toBe(2) // the single cell and the run
+    expect(isClaude ? bottom.join('') : bottom.join('')).toBe(top) // Claude: cell + run; yours: run + cell, joined in tree order
+    expect(top[0]).toBe('─')
+    expect(top.at(-1)).toBe('─')
+  }
+
+  // Icons off: no slot, no icon, no scope of their own; the bubble is as it was.
+  await runEcm($, 'copy icons off')
+  for (const row of [replyRow('hi'), mine]) {
+    const ui = await mount(row)
+    expect((await edgeOf(ui)).hasSlot).toBe(false)
+    expect((await iconOf(ui, 'copy:m1')).hasButton || (await iconOf(ui, 'copy:u1')).hasButton).toBe(false)
+    await ui.unmount()
+  }
+
+  // A press reaches the icon on the line: the same Button as on a row of its own.
+  await runEcm($, 'copy icons hover')
+  const ui = await mount(replyRow('**hi**'))
+  await ui.press({ key: 'copy:m1' })
+  expect(w.toasts.at(-1)).toBe('copied the reply')
   await ui.unmount()
 })
 
@@ -825,7 +905,6 @@ test('a code block has its own copy icon', async ($, on) => {
   expect(icon.label).toBe('⿻ ')
   expect(icon.display).toBe('none')
   // Under the block, on its own reserved row: it never covers the code or a bubble's border.
-  expect(icon.align).toBe('flex-start')
   expect(icon.hasRow).toBe(true)
   await ui.press({ key: 'copycode:cb1' })
   expect(w.copied).toEqual(['const a = 1\nconst b = 2']) // the body alone
@@ -848,6 +927,13 @@ test('a code block has its own copy icon', async ($, on) => {
   const shownBand = (await mount(codeRow('const a = 1'))) as unknown as Mounted
   expect((await shownBand.findAll({ type: 'Box' })).map(b => b.props).find(b => b.backgroundColor !== undefined)?.marginRight).toBe(-1)
   await shownBand.unmount()
+
+  // `always`: the code block's icon is shown with no hover (the same pair Box as the bubble's).
+  await runEcm($, 'copy icons always')
+  ui = await mount(codeRow('const a = 1'))
+  expect((await iconOf(ui, 'copycode:cb1')).display).toBe('flex')
+  await ui.unmount()
+  await runEcm($, 'copy icons hover')
 
   // A block still being written: the engine's block alone. Icons off: the background stays, the icon goes.
   ui = await mount(codeRow('const a', false))
@@ -1393,7 +1479,7 @@ test('a message has a second icon beside the copy icon: a small picture where pi
 // bubble is given (its spacer) does not depend on the style.
 test('/ecm bubbles style: solid, dashed, cloud and cloud2 draw their lines; kept; a wrong name is refused', async ($, on) => {
   engineRow(on)
-  const w = copyWorld(on, { bubbles: true })
+  const w = copyWorld(on, { bubbles: true, copy: 'off' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const linesOf = async (row: unknown) => {
     const ui = (await $.ui.mount(row as never)) as unknown as Mounted

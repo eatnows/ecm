@@ -15,7 +15,7 @@ Requires Claude Code 2.1.275 or later. Developed and tested on 2.1.346, on macOS
 - **Quote bar.** With bubbles off, or on a terminal narrower than 40 columns, Claude's replies get the same orange bar
   down their left side, like a markdown quote.
 - **Labels.** Optional `you` / `claude` words in front of each message. Off by default.
-- **Copy icons.** A small copy icon (two overlapping squares) under a message, a code block or a picture appears when the pointer
+- **Copy icons.** A small copy icon (two overlapping squares) on a bubble's bottom line (or under a code block or a picture) appears when the pointer
   is over it, turns white under the pointer, and copies that one thing: the message's raw markdown, the code alone, or the picture as an image.
 - **Code block background.** Fenced code in a reply is drawn on a grey rectangle.
 - **Message as a picture.** A second icon next to a message's copy icon (a small picture icon, or `◫` where the terminal draws no pictures) draws that message as a picture (monospace text
@@ -24,9 +24,9 @@ Requires Claude Code 2.1.275 or later. Developed and tested on 2.1.346, on macOS
   attach to a prompt are drawn as real pixels under the message, each with a fold button. `/ecm img <path>` pins a
   picture above the prompt.
 
-![Your message on the right, Claude's reply on the left, each in a bubble with a bold bar](docs/images/bubbles.png)
+![Your message on the right, Claude's reply on the left, each in a bubble with a bold bar; the pointer is away, so no icons show](docs/images/bubbles.png)
 
-![A fenced code block on a grey background, with its copy icon](docs/images/code-block.png)
+![With the pointer over Claude's reply: the copy and picture icons on the bubble's bottom line, at the bar, and the code block's own copy icon under the code](docs/images/code-block.png)
 
 ![A markdown table that fits inside Claude's bubble](docs/images/table.png)
 
@@ -137,7 +137,7 @@ affected.
 | `cloud` | <img src="docs/images/bubble-cloud.png" width="640" alt="the cloud bubble style"> |
 | `cloud2` | <img src="docs/images/bubble-cloud2.png" width="640" alt="the cloud2 bubble style"> |
 
-These images are renders of the text and colours of a real session, not a screenshot. `cloud` repeats its arches along the
+These images are renders of the text and colours of a real session, not a screenshot, drawn with `/ecm copy icons always` so the icons on the bottom lines show. `cloud` repeats its arches along the
 whole line, which is heavy on a long message.
 
 ## Commands
@@ -172,15 +172,16 @@ Keys on the pinned picture's band: `f` fold, `h` hide, `c` copy. They work once 
 
 | Over | The icon sits | Copies |
 | --- | --- | --- |
-| Your message, Claude's reply | on a row of its own just below it, against the wall: the left edge for Claude, the right edge for your bubble | the raw text, markdown as written |
+| Your message, Claude's reply | in a bubble, on its bottom line at the bar's end: the left for Claude, the right for you (the line gives way to the icons while the pointer is over the bubble). With no bubble (bubbles off, or a narrow window): on a row of its own just below the message, at its start | the raw text, markdown as written |
 | Your message, Claude's reply, second icon (picture icon, `◫` as text) | right after the copy icon | the message drawn as a picture (see below) |
 | A code block | on the row just below the block, at its left edge | the code only: no fence lines, no language |
 | A picture | on a row just below the picture (beside its fold line with `/ecm copy icons always`) | the picture, as an image |
 
 A toast says what was copied, or why not. A copied image goes into Claude Code's prompt with **Ctrl+V**, not Cmd+V:
 Cmd+V is the terminal pasting text, so an image does not go with it, while Ctrl+V makes Claude Code read the image
-from the clipboard and attach it (`[Image #1]`). Text goes through Claude Code's own clipboard path. The icon's row is reserved
-whether or not the icon shows, so nothing moves when it appears; `/ecm copy icons off` removes the row.
+from the clipboard and attach it (`[Image #1]`). Text goes through Claude Code's own clipboard path. A bubble's icons take no row of their own;
+the other icon rows (a code block's, a picture's, a message with no bubble) are reserved whether or not the icon shows, so nothing moves when
+it appears, and `/ecm copy icons off` removes them.
 
 ### Pictures
 
@@ -240,7 +241,7 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
 - A bubble's width is counted from the text: wide characters and emoji as two cells, a table from its columns, code
   with tabs as eight cells. A case the count misjudges can wrap inside its frame.
 - Not framed: slash command lines, notifications, other sessions' messages, summaries, and blocks with no text.
-- A bubble adds two rows to a message's height.
+- A bubble adds two rows to a message's height (its top and bottom lines); the copy icons sit on the bottom line and add none.
 - A code block inside a list or a quote has no icon of its own; use `/ecm copy code n`.
 - A message card is drawn on macOS only (`osascript -l JavaScript` with AppKit, nothing to install), from the message's text, so it is
   not the screen: markdown is not interpreted (`**bold**` and tables stay as written; only the fence lines of a code block are
