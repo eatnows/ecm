@@ -3,11 +3,11 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Shown } from '../types'
 
-const shown = atom({ plugin: 'img', key: 'shown' } as const, null, {
+const shown = atom({ plugin: 'ecm', key: 'shown' } as const, null, {
   shape: 'shown-3',
 })
 // Which pictures are folded, by key; '*' is every picture not named. Absent: open.
-const folded = atom({ plugin: 'img', key: 'folded' } as const, {}, {
+const folded = atom({ plugin: 'ecm', key: 'folded' } as const, {}, {
   shape: 'folded-1',
 })
 

@@ -6,9 +6,9 @@
   "description": "Claude Code mods by eatnows.",
   "plugins": [
     {
-      "name": "img",
+      "name": "ecm",
       "source": "./",
-      "description": "Shows pictures in the Claude Code terminal: images Claude reads, picture paths in replies, and /img <path>. Foldable."
+      "description": "Claude Code mod collection by eatnows. Currently: picture display in the terminal (/img), foldable."
     }
   ]
 }

@@ -6,7 +6,7 @@ const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAyAAAAGQCAIAAADZR5NjAAAF60lEQVR42u3WMQ0AAAgEsZeCVKQiBQ0kjE2q4KZL9QAA8CgSAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwDAYKkAAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAGSwUAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECADBYEgAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQBgsAAAMFgAAAYLAMBgAQBwsZrVbd6mrJpWAAAAAElFTkSuQmCC'
 
 const BAND = {
-  plugin: 'img',
+  plugin: 'ecm',
   surface: 'terminal',
   component: 'AbovePrompt',
   props: {
@@ -61,7 +61,7 @@ test('/img pins the picture, fitted to the band', async ($, on) => {
 test('a Read image result gets the picture under its row, the row kept', async ($, on) => {
   engineRow(on)
   const ui = await $.ui.mount({
-    plugin: 'img',
+    plugin: 'ecm',
     surface: 'terminal',
     component: 'ToolResult',
     viewport: { columns: 100, rows: 40 },
@@ -85,7 +85,7 @@ test('a Read of text, or an errored Read, stays the engine row alone', async ($,
     [{ type: 'image', file: { base64: PNG } }, true],
   ] as const) {
     const ui = await $.ui.mount({
-      plugin: 'img',
+      plugin: 'ecm',
       surface: 'terminal',
       component: 'ToolResult',
       props: { tool_use_id: 'toolu_2', tool: 'Read', isErrored, output },
@@ -100,7 +100,7 @@ test('a picture path in the reply gets the picture under it', async ($, on) => {
   read(on)
   const mount = (text: string) =>
     $.ui.mount({
-      plugin: 'img',
+      plugin: 'ecm',
       surface: 'terminal',
       component: 'AssistantMessage',
       viewport: { columns: 100, rows: 40 },
@@ -122,7 +122,7 @@ test('a file that is gone leaves the reply alone', async ($, on) => {
     throw new Error('ENOENT')
   })
   const ui = await $.ui.mount({
-    plugin: 'img',
+    plugin: 'ecm',
     surface: 'terminal',
     component: 'AssistantMessage',
     props: { text: '/nowhere/x.png', isFirstOfReply: true },
@@ -137,7 +137,7 @@ test('where the picture cannot be drawn, the alt says how to open it', async ($,
   engineRow(on)
   read(on)
   const ui = await $.ui.mount({
-    plugin: 'img',
+    plugin: 'ecm',
     surface: 'terminal',
     component: 'AssistantMessage',
     viewport: { columns: 100, rows: 40 },
@@ -204,7 +204,7 @@ test('inside Herdr without the override, a toast says how to turn pictures on', 
 })
 
 const RESULT = {
-  plugin: 'img',
+  plugin: 'ecm',
   surface: 'terminal',
   component: 'ToolResult',
   viewport: { columns: 100, rows: 40 },

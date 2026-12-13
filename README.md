@@ -1,8 +1,31 @@
-# img — pictures in the Claude Code terminal
+# ecm — eatnows' Claude Code mods
 
 [한국어](README.ko.md)
 
-The desktop app shows the pictures in a conversation; the terminal does not. This mod draws them
+A collection of mods for the Claude Code terminal, installed as one plugin named `ecm`.
+Currently it holds one feature: [picture display](#pictures-img). More will be added.
+
+## Install
+
+At the prompt of a Claude Code session:
+
+```
+/plugin install ecm --marketplace eatnows/eatnows-claude-mod
+```
+
+Answer `y` to add the marketplace, then pick a scope. From a shell:
+
+```
+claude plugin install ecm --marketplace eatnows/eatnows-claude-mod
+```
+
+The mod is active in that session at once, and in every session you start after.
+
+Requires Claude Code 2.1.275 or later (one-line install); developed and tested on 2.1.346.
+
+## Pictures (`/img`)
+
+The desktop app shows the pictures in a conversation; the terminal does not. This feature draws them
 as real pixels, right in the transcript, in terminals that can (Ghostty, kitty):
 
 - **Images Claude reads** (the `Read` tool on a png/jpg/gif/webp) appear under the result row.
@@ -14,32 +37,15 @@ as real pixels, right in the transcript, in terminals that can (Ghostty, kitty):
 The rows Claude Code draws stay as they are; the mod only adds the picture. Where a picture cannot
 be drawn, its text stand-in says how to open the file (`/img --open <path>`).
 
-## Requirements
+### Requirements
 
-- Claude Code 2.1.275 or later (one-line install); developed and tested on 2.1.346.
 - A terminal that draws pictures: Ghostty or kitty (iTerm2 3.5+ in fullscreen rendering, or tmux with
   `allow-passthrough`, per Claude Code's own `Image` support). Elsewhere you get the text stand-in.
 - macOS for converting non-PNG pictures (jpg, gif, webp, heic) and for `/img --open`: both use the
   built-in `sips` and `open`. A PNG up to 2 MiB needs neither.
 - **Inside Herdr, start Claude Code with `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`** (below).
 
-## Install
-
-At the prompt of a Claude Code session:
-
-```
-/plugin install img --marketplace eatnows/eatnows-claude-mod
-```
-
-Answer `y` to add the marketplace, then pick a scope. From a shell:
-
-```
-claude plugin install img --marketplace eatnows/eatnows-claude-mod
-```
-
-The mod is active in that session at once, and in every session you start after.
-
-## Use
+### Use
 
 | You do | You get |
 | --- | --- |
@@ -52,7 +58,7 @@ The mod is active in that session at once, and in every session you start after.
 
 Pictures are open by default. Fold state is kept in the session and survives a mod reload.
 
-## Herdr
+### Herdr
 
 In Herdr the terminal answers Claude Code as `libghostty`, which Claude Code does not recognise as a
 picture-capable terminal, so you only see the text stand-in even though Herdr passes the pictures
@@ -67,7 +73,7 @@ or per run: `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1 claude`. A mod cannot set this 
 read when Claude Code starts, before a mod runs (`$.env.set` from a mod is too late, and the plugin
 manifest has no `env` field). Without it, the mod shows one toast in Herdr saying so.
 
-## Known limits
+### Known limits
 
 - The terminal draws pictures from bytes of at most 2 MiB each; larger ones are shrunk (1600, 1000,
   then 600 px on the long side) with `sips`. Without `sips` (not macOS), only PNGs that fit are shown.

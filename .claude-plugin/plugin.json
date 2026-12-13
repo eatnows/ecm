@@ -1,7 +1,7 @@
 {
-  "name": "img",
+  "name": "ecm",
   "version": "0.2.0",
-  "description": "Shows pictures in the Claude Code terminal: images Claude reads, picture paths in replies, and /img <path>. Foldable.",
+  "description": "Claude Code mod collection by eatnows. Currently: picture display in the terminal (/img), foldable.",
   "author": {
     "name": "eatnows",
     "url": "https://github.com/eatnows"
@@ -10,12 +10,13 @@
   "repository": "https://github.com/eatnows/eatnows-claude-mod",
   "license": "MIT",
   "keywords": [
+    "mod",
+    "collection",
     "images",
     "terminal",
     "kitty",
     "ghostty",
-    "herdr",
-    "mod"
+    "herdr"
   ],
   "types": "./types/index.d.ts"
 }
