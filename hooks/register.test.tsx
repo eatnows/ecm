@@ -362,7 +362,7 @@ test('labels saved by an earlier session are on at the start', async ($, on) => 
   engineRow(on)
   on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('store.get', () => ({ value: true }))
+  on('store.get', (_, e) => ({ value: e.key === 'labels' ? true : undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   expect(await rowTexts($, USER)).toEqual(['you    ', 'engine'])
@@ -417,4 +417,90 @@ test('the band\'s fold and hide buttons take a hotkey; the rows in the transcrip
   const row = await $.ui.mount(RESULT)
   expect((await row.find({ type: 'Button' }))?.props.hotkey).toBeUndefined()
   await row.unmount()
+})
+
+// The Boxes a row draws that are bubbles (a border), with the spacer beside them.
+const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row: unknown) => {
+  const ui = (await $.ui.mount(row as never)) as {
+    findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]>
+    unmount: () => Promise<void>
+  }
+  const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  await ui.unmount()
+
+  return {
+    border: boxes.find(b => b.borderStyle === 'round')?.borderColor,
+    side: boxes.find(b => b.justifyContent !== undefined)?.justifyContent,
+    spacer: boxes.find(b => b.flexShrink === 0)?.width,
+  }
+}
+
+test('bubbles: yours on the right, Claude\'s on the left, only when asked', async ($, on) => {
+  engineRow(on)
+  let stored: unknown
+  on('command.register', () => ({ value: { command: 'ecm' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: stored }))
+  on('store.set', (_, e) => {
+    stored = e.value
+
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const run = (args: string) =>
+    $.command.run({
+      command: 'ecm',
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 100 },
+    })
+  const user = { ...USER, viewport: { columns: 100, rows: 40 } }
+  const reply = (text: string, columns = 100) => ({ ...REPLY, viewport: { columns, rows: 40 }, props: { text, isFirstOfReply: true } })
+
+  // Off by default: no bubble.
+  expect((await bubbleOf($, user)).border).toBeUndefined()
+  expect((await run('bubbles')).text).toMatch(/bubbles are off/)
+
+  expect((await run('bubbles on')).text).toBe('bubbles on')
+  expect(stored).toBe(true) // kept across sessions
+
+  // Yours: cyan, pushed right, a 30% spacer on its left.
+  expect(await bubbleOf($, user)).toEqual({ border: 'cyan', side: 'flex-end', spacer: '30%' })
+
+  // Claude's: magenta, pushed left; the spacer on its right sets the width.
+  // 'hi' is 2 cells + the mark (2) + padding (2) + border (2) = 8, so 100 - 8 = 92 are left over.
+  expect(await bubbleOf($, reply('hi'))).toEqual({ border: 'magenta', side: 'flex-start', spacer: 92 })
+  // Hangul is two cells a character: 4 + 6 = 10, so 90.
+  expect((await bubbleOf($, reply('안녕'))).spacer).toBe(90)
+  // The longest line counts, and a long text stops at 80% of the width: 20 left over.
+  expect((await bubbleOf($, reply('short\n' + 'x'.repeat(30)))).spacer).toBe(100 - 36)
+  expect((await bubbleOf($, reply('x'.repeat(500)))).spacer).toBe(20)
+
+  // Too narrow, a summary, or a notification / other session / trigger: no bubble.
+  expect((await bubbleOf($, { ...user, viewport: { columns: 30, rows: 40 } })).border).toBeUndefined()
+  expect((await bubbleOf($, reply('hi', 30))).border).toBeUndefined()
+  expect((await bubbleOf($, { ...reply('hi'), props: { text: 's', isFirstOfReply: true, isSummary: true } })).border).toBeUndefined()
+  for (const origin of [{ kind: 'task-notification' }, { kind: 'peer' }, { kind: 'scheduled-trigger' }] as const) {
+    expect((await bubbleOf($, { ...user, props: { ...USER.props, origin } })).border).toBeUndefined()
+  }
+
+  // With bubbles on, the you/claude labels step aside: a bubble already says who spoke.
+  await run('labels on')
+  expect(await rowTexts($, user)).toEqual(['engine'])
+  expect(await rowTexts($, reply('hi'))).toEqual(['engine'])
+
+  expect((await run('bubbles off')).text).toBe('bubbles off')
+  expect(stored).toBe(false)
+  expect((await bubbleOf($, user)).border).toBeUndefined()
+  expect(await rowTexts($, user)).toEqual(['you    ', 'engine']) // labels are back
+})
+
+test('bubbles saved by an earlier session are on at the start', async ($, on) => {
+  engineRow(on)
+  on('command.register', () => ({ value: { command: 'ecm' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', (_, e) => ({ value: e.key === 'bubbles' ? true : undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect((await bubbleOf($, { ...USER, viewport: { columns: 100, rows: 40 } })).border).toBe('cyan')
 })

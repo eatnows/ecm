@@ -8,6 +8,8 @@ declare module 'claude-code' {
       folded: Shaped<Record<string, boolean>>
       // Whether you/claude labels are drawn; also kept in $.store across sessions.
       labels: Shaped<boolean>
+      // Whether the person's text is a right bubble and Claude's a left one; also kept in $.store.
+      bubbles: Shaped<boolean>
     }
   }
 }

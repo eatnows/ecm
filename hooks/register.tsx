@@ -13,6 +13,11 @@ const shown = atom({ plugin: 'ecm', key: 'shown' } as const, null, {
 const labels = atom({ plugin: 'ecm', key: 'labels' } as const, false, {
   shape: 'labels-1',
 })
+// Whether the person's text is a bubble on the right and Claude's on the left.
+// Off by default; /ecm bubbles on|off. Kept in $.store like `labels`.
+const bubbles = atom({ plugin: 'ecm', key: 'bubbles' } as const, false, {
+  shape: 'bubbles-1',
+})
 const folded = atom({ plugin: 'ecm', key: 'folded' } as const, {}, {
   shape: 'folded-1',
 })
@@ -30,6 +35,7 @@ const SIZES = [1600, 1000, 600]
 // Equal width, so the engine's own `❯` and `⏺` marks line up under each other.
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
+const MIN_BUBBLE_COLUMNS = 40
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
@@ -188,8 +194,9 @@ const readImage = (output: unknown): string | undefined => {
 // at launch: setting it from here (`$.env.set`) is too late, so one toast says
 // how to start with it; nothing is changed.
 const herdrHint = async ($: Call) => {
-  if ((await $.env.get('HERDR_ENV')) !== '1') return
-  if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) !== undefined) return
+  // A failed read means "not in Herdr": never let a hint stop session.start.
+  if ((await $.env.get('HERDR_ENV').catch(() => undefined)) !== '1') return
+  if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES').catch(() => undefined)) !== undefined) return
   $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /img --open <path>.')
 }
 
@@ -206,6 +213,37 @@ const setLabels = async ($: Call, isOn: boolean) => {
   await $.store.set('labels', isOn)
 }
 
+// Terminal cells a text takes: two for wide characters (Hangul, CJK, full-width,
+// most emoji), none for combining marks, one for the rest.
+// ponytail: a hand-written table, not the full East Asian Width data; an unlisted
+// wide character is counted as one cell and the bubble is a little narrow for it.
+const cells = (text: string) => {
+  let n = 0
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!
+    if ((c >= 0x300 && c <= 0x36f) || c === 0x200b || c === 0x200d || (c >= 0xfe00 && c <= 0xfe0f)) continue
+    const isWide =
+      (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) ||
+      (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe6f) || (c >= 0xff00 && c <= 0xff60) ||
+      (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1f64f) || (c >= 0x1f900 && c <= 0x1f9ff) ||
+      (c >= 0x20000 && c <= 0x3fffd)
+    n += isWide ? 2 : 1
+  }
+
+  return n
+}
+
+// A bubble's width for a text: its longest line, the row's own mark (`⏺ `), the
+// padding and the border, but never past `cap`. The engine's reply row asks for
+// the whole width, so unlike the person's row it does not shrink to its text.
+const bubbleWidth = (text: string, cap: number) =>
+  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 2 + 2)
+
+const setBubbles = async ($: Call, isOn: boolean) => {
+  await update($, bubbles, () => isOn)
+  await $.store.set('bubbles', isOn)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -215,11 +253,12 @@ export const register: Register = on => {
     })
     await $.command.register({
       name: 'ecm',
-      description: 'ecm mods: fold | unfold pictures, labels on | off',
-      argumentHint: 'fold | unfold | labels on|off',
+      description: 'ecm mods: fold | unfold pictures, labels and bubbles on | off',
+      argumentHint: 'fold | unfold | labels on|off | bubbles on|off',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
+    if ((await $.store.get('bubbles').catch(() => undefined)) === true) await update($, bubbles, () => true)
     await herdrHint($)
 
     return next(e)
@@ -241,9 +280,15 @@ export const register: Register = on => {
 
       return say(`labels ${rest}`)
     }
+    if (word === 'bubbles' && (rest === 'on' || rest === 'off')) {
+      await setBubbles($, rest === 'on')
+
+      return say(`bubbles ${rest}`)
+    }
+    if (word === 'bubbles') return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'} (/ecm bubbles on|off)`)
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm fold | unfold | labels on|off')
+    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off')
   })
 
   // Manual: /img <path> pins a picture above the prompt, /img off hides it.
@@ -374,7 +419,7 @@ export const register: Register = on => {
   // ponytail: fixed colours and words; a userConfig option if anyone asks.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     // Only what the person typed: not a notification, another session or a trigger.
-    if (e.props.origin.kind !== 'composer' || !(await read($, labels))) return next(e)
+    if (e.props.origin.kind !== 'composer' || !(await read($, labels)) || (await read($, bubbles))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
 
@@ -389,7 +434,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !(await read($, labels))) return next(e)
+    if (e.props.isSummary === true || !(await read($, labels)) || (await read($, bubbles))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
     // The first block of a reply carries the word; the rest are indented alike.
@@ -401,6 +446,48 @@ export const register: Register = on => {
           <Text color="magenta" bold>{label}</Text>
         </Box>
         <Box flexGrow={1} flexShrink={1}>{await next(e)}</Box>
+      </Box>
+    )
+  })
+
+  // Bubbles: the person's own text on the right, Claude's on the left. The
+  // engine's row (`next`) goes in unchanged, so markdown, colour and code blocks
+  // stay. There is no maxWidth: a fixed spacer takes the far side's share and
+  // the bubble, which may shrink, takes the rest, so it is as wide as its
+  // content up to 70% (yours) or 80% (Claude's) of the width.
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    if (e.props.origin.kind !== 'composer' || !(await read($, bubbles))) return next(e)
+    // Too narrow for a bubble to be anything but a column of wrapped words.
+    if ((e.viewport?.columns ?? 100) < MIN_BUBBLE_COLUMNS) return next(e)
+
+    const { Box } = $.ui.resolve(e)
+
+    return (
+      <Box justifyContent="flex-end">
+        <Box width="30%" flexShrink={0} />
+        <Box borderStyle="round" borderColor="cyan" paddingX={1} flexShrink={1}>
+          <Box marginTop={-1}>{await next(e)}</Box>
+        </Box>
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    if (e.props.isSummary === true || !(await read($, bubbles))) return next(e)
+
+    const { Box } = $.ui.resolve(e)
+    const columns = e.viewport?.columns ?? 100
+    if (columns < MIN_BUBBLE_COLUMNS) return next(e)
+    // An engine node may not sit under a Box that has a `width`, so the width is
+    // set by a spacer beside the bubble: the bubble takes what the spacer leaves.
+    const spacer = Math.max(columns - bubbleWidth(e.props.text, Math.floor(columns * 0.8)), Math.ceil(columns * 0.2))
+
+    return (
+      <Box justifyContent="flex-start">
+        <Box borderStyle="round" borderColor="magenta" paddingX={1} flexShrink={1}>
+          <Box marginTop={-1}>{await next(e)}</Box>
+        </Box>
+        <Box width={spacer} flexShrink={0} />
       </Box>
     )
   })
