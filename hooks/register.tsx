@@ -71,19 +71,21 @@ const CLAUDE_COLOR = '#D97757'
 const USER_COLOR = '#8A8A8A'
 // How thick the bar is, as a share of a cell: `three-quarter` (a left 6/8 block, 75%, the default),
 // `full` (a whole cell) or `line` (a heavy line, about a tenth). All are drawn by the terminal
-// itself, so no font is involved. Its two ends are half blocks (▄ on the top row, ▀ on the bottom
-// row) that fill the cell's width and stop at the middle of the row, where the thin lines run, so
-// the bar meets the lines with no gap and ends with the rectangle (a `line` bar has corner
-// characters that carry the line instead). The right-hand bar of your bubble needs the right 6/8
-// of a cell, which no character is; the left 2/8 block, `▎`, printed with its colours swapped
-// (`inverse`), fills exactly that: its shape takes the background and the rest of the cell takes
-// the colour.
+// itself, so no font is involved. The right-hand bar of your bubble needs the right 6/8 of a cell,
+// which no character is; the left 2/8 block, `▎`, printed with its colours swapped (`inverse`),
+// fills exactly that: its shape takes the background and the rest of the cell takes the colour.
+// The ends of the bar: a bar has to be the same thickness all the way, but a block only stops at
+// the middle of a row (where the thin lines run) when it is a half block, and there is no half block
+// that is 75% wide: a `▄` is the whole cell, which made the ends thicker than the body. So the
+// `three-quarter` bar is only on the rows between the thin top and bottom lines, and those two lines
+// run across the bar's column too, over the bar's end. `full` (`▄`/`▀` caps, a whole cell wide like
+// its body) and `line` (corner characters) end at the lines exactly and keep their caps.
 type BarStyle = 'three-quarter' | 'full' | 'line'
 const BAR_STYLE: BarStyle = 'three-quarter'
 const BARS = {
   'three-quarter': {
-    left: { body: '▊', top: '▄', bottom: '▀', inverse: false },
-    right: { body: '▎', top: '▄', bottom: '▀', inverse: true },
+    left: { body: '▊', top: '─', bottom: '─', inverse: false },
+    right: { body: '▎', top: '─', bottom: '─', inverse: true },
   },
   full: {
     left: { body: '█', top: '▄', bottom: '▀', inverse: false },
@@ -94,6 +96,9 @@ const BARS = {
     right: { body: '┃', top: '┒', bottom: '┚', inverse: false },
   },
 }[BAR_STYLE]
+// The code block's background: a neutral mid grey, readable under light and dark text alike (a plugin cannot read
+// the terminal's theme). The engine draws no background of its own behind code, only syntax colours on the text.
+const CODE_BG = '#595959'
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 // An absolute or ~ path to a picture; not the tail of a URL.
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
@@ -404,6 +409,16 @@ const setLabels = async ($: Call, isOn: boolean) => {
 // most emoji), none for combining marks, one for the rest.
 // ponytail: a hand-written table, not the full East Asian Width data; an unlisted
 // wide character is counted as one cell and the bubble is a little narrow for it.
+// Symbols that are drawn as a two-cell emoji (✅ ⭐ ⚡ ...), outside the blocks above.
+const EMOJI_TWO: readonly (readonly [number, number])[] = [
+  [0x231a, 0x231b], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3], [0x25fd, 0x25fe], [0x2614, 0x2615],
+  [0x2648, 0x2653], [0x267f, 0x267f], [0x2693, 0x2693], [0x26a1, 0x26a1], [0x26aa, 0x26ab], [0x26bd, 0x26be],
+  [0x26c4, 0x26c5], [0x26ce, 0x26ce], [0x26d4, 0x26d4], [0x26ea, 0x26ea], [0x26f2, 0x26f3], [0x26f5, 0x26f5],
+  [0x26fa, 0x26fa], [0x26fd, 0x26fd], [0x2705, 0x2705], [0x270a, 0x270b], [0x2728, 0x2728], [0x274c, 0x274c],
+  [0x274e, 0x274e], [0x2753, 0x2755], [0x2757, 0x2757], [0x2795, 0x2797], [0x27b0, 0x27b0], [0x27bf, 0x27bf],
+  [0x2b1b, 0x2b1c], [0x2b50, 0x2b50], [0x2b55, 0x2b55], [0x1f1e6, 0x1f1ff],
+]
+
 const cells = (text: string) => {
   let n = 0
   for (const ch of text) {
@@ -413,7 +428,8 @@ const cells = (text: string) => {
       (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) ||
       (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe6f) || (c >= 0xff00 && c <= 0xff60) ||
       (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1f64f) || (c >= 0x1f900 && c <= 0x1f9ff) ||
-      (c >= 0x20000 && c <= 0x3fffd)
+      (c >= 0x1f650 && c <= 0x1f6ff) || (c >= 0x1fa70 && c <= 0x1faff) || (c >= 0x20000 && c <= 0x3fffd) ||
+      EMOJI_TWO.some(([lo, hi]) => c >= lo && c <= hi)
     n += isWide ? 2 : 1
   }
 
@@ -427,7 +443,43 @@ const cells = (text: string) => {
 // its text, and the width is set by a spacer beside the bubble. `extra` is for what a row keeps
 // free beyond that (the row for what you typed keeps a cell at its end: without it, the last word wraps).
 const bubbleWidth = (text: string, cap: number, extra = 0) =>
-  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 4 + extra)
+  Math.min(cap, textWidth(text) + 2 + 4 + extra)
+
+// The widest the engine draws a text: a plain line is its own width; a fenced block's line, with tabs at
+// most 8 cells; a table, the sum of its columns' widest cells, each with a blank either side, and a
+// border between and around them. Markup only ever shortens a line (`**` and links are not drawn), so
+// counting it is on the safe side. Two cells of slack go on a table or a block, which the engine draws
+// itself and which wraps when it is a cell short.
+const textWidth = (text: string) => {
+  let widest = 0
+  let fenced = false
+  let table: number[] = []
+  const endTable = () => {
+    if (table.length > 0) widest = Math.max(widest, table.reduce((sum, w) => sum + w + 2, 0) + table.length + 1 + 2)
+    table = []
+  }
+  for (const line of text.split('\n')) {
+    const isFence = /^\s*(?:```|~~~)/.test(line)
+    if (isFence) {
+      endTable()
+      fenced = !fenced
+      widest = Math.max(widest, 2)
+    } else if (fenced) {
+      widest = Math.max(widest, cells(line.replace(/\t/g, ' '.repeat(8))) + 2)
+    } else if (/^\s*\|/.test(line)) {
+      // A row of cells; the line of dashes under the header is not drawn as a row.
+      const row = line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim())
+      if (!row.every(cell => /^:?-+:?$/.test(cell))) row.forEach((cell, i) => (table[i] = Math.max(table[i] ?? 0, cells(cell))))
+    } else {
+      endTable()
+      widest = Math.max(widest, cells(line))
+    }
+  }
+  endTable()
+
+  return widest
+}
+
 
 // Is there text a person reads? A block with none (blank, or whitespace) is not a message and gets
 // no bubble, bar, label or icon; the engine's row stays as it is.
@@ -868,17 +920,21 @@ export const register: Register = on => {
   // A top-level fenced block of a reply is its own component, so it gets its own
   // icon (one inside a list or a quote is not asked here; /ecm copy code reaches it).
   on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
-    const mode = await copyMode($)
-    if (!e.props.isClosed || mode === 'off') return next(e)
+    if (!e.props.isClosed) return next(e)
 
+    const mode = await copyMode($)
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const source = e.props.source
+    // A background behind the code, as wide as the block's row whatever the lines hold (a Box in a
+    // column stretches), so a block reads as code at a glance, with or without a bubble around it.
+    const body = <Box backgroundColor={CODE_BG}>{await next(e)}</Box>
+    if (mode === 'off') return body
     const label = await iconLabel($)
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
-        {await next(e)}
+        {body}
         {iconRow(ui, mode, 'left', (
           <Button key={`copycode:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
         ))}

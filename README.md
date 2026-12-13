@@ -141,10 +141,10 @@ line you typed).
   included), so the two never double up.
 
 ```
-▄──────────────┐        ┌──────────────▄
+──────────────┐        ┌───────────────
 ▊ ⏺ Claude's    │        │ ❯ your         ▎
 ▊   reply       │        │   message      ▎
-▀──────────────┘        └──────────────▀
+──────────────┘        └───────────────
 ```
 
 - `/ecm bubbles on` · `/ecm bubbles off` · `/ecm bubbles` (shows the state). **On by default**: a new install looks like a
@@ -171,17 +171,26 @@ which the terminal draws itself, so no font is involved.
 **The bar's thickness** is 75% of a cell by default: the left 6/8 block `▊`. Claude's bar is `▊`; the right-hand bar
 of your bubble would be the right 6/8 of a cell, which no character is, so it is the left 2/8 block `▎` drawn with its
 colours swapped (`inverse`): its shape takes the terminal's own background and the rest of the cell takes the bar's
-colour, which works on any theme. The ends of the bar are half blocks (`▄` on the top row, `▀` on the bottom row) that fill
-the cell's width and stop at the middle of their row, where the thin lines run, so the bar meets the lines with no gap and ends
-with the rectangle. A cap is a little wider than the bar's body (a full cell against 75%), which reads as the corner.
+colour, which works on any theme. The bar is the same thickness all the way: it runs on the rows between the thin top and bottom lines, and those two
+lines run across the bar's column, over its ends. (A block that stops at the middle of a row, where a thin line runs,
+has to be a half block, and no half block is 75% wide: the whole-cell `▄`/`▀` caps the bar had made its ends thicker
+than its body. `full` and `line` keep their caps, which are as thick as their bodies.)
 The `BAR_STYLE` constant in `hooks/register.tsx` picks the thickness: `'three-quarter'` (default, `▊`/`▎`), `'full'` (a
 whole cell, `█`) or `'line'` (the heavy line `┃` with its corners `┎ ┖ ┒ ┚`, about a tenth of a cell). The quote line uses the
 same bar.
 
 Claude Code draws its reply and prompt rows at full width, so a bubble's width is set by a spacer beside it, *estimated*
 from the text (wide characters such as Hangul count as two cells); a markdown table or an emoji the estimate misjudges
-may wrap inside its frame. A bubble has no fill colour or tail. The frame's rows add two to a message's height, and the blank
+may wrap inside its frame. A bubble has no fill colour or tail. A table or a fenced code block gets the width the engine draws it at (counted from its
+columns / lines, a tab as eight cells, emoji and full-width letters as two), so it is never wrapped inside its frame. The frame's rows add two to a message's height, and the blank
 row Claude Code puts above a message is cancelled with a negative margin.
+
+## Code blocks
+
+A fenced block of a reply is drawn on a neutral grey background (`#595959`, the `CODE_BG` constant in `hooks/register.tsx`),
+one rectangle as wide as the block whatever its lines hold, with or without a bubble. A plugin cannot read the terminal's
+theme, so the grey is a middle one that reads under light and dark text; Claude Code itself draws no background behind
+code, only syntax colours. Each block has its own copy icon below it (see Copy), which copies the code alone.
 
 ## Copy (`/ecm copy`)
 

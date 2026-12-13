@@ -428,7 +428,8 @@ test('the band\'s fold and hide buttons take a hotkey; the rows in the transcrip
 })
 
 // What a row draws as a bubble: the colour of its thin lines, the bold bar (the character, its colour, whether
-// it is inverted: the right-hand bar is a left block with its colours swapped), the bar's two end cells, the
+// it is inverted: the right-hand bar is a left block with its colours swapped), the bar's end cells (none for the
+// 75% bar: the thin lines run across its column, so it is as thick at its ends as in its body), the
 // corners that close the far side, the padding, which side the bubble sits on, and the spacer that sets its
 // width. `absolute` counts absolute pieces and `engineUnder` the props of the Boxes above the engine's row:
 // there are no absolute pieces (the terminal misplaces them in a row that is partly scrolled off) and no Box
@@ -493,21 +494,21 @@ test('bubbles: on by default; yours on the right, Claude\'s on the left', async 
 
   // Yours: a thin grey rectangle with NO thin line on its right: the bold grey bar stands there. Its body is
   // 75% of a cell: the right 6/8 of it, which no character is, so it is the left 2/8 block `▎` with its colours
-  // swapped (`inverse`). It is capped by half blocks that meet the thin top and bottom lines, whose far corners
+  // swapped (`inverse`). It has no end caps: the thin top and bottom lines run across its column, so it is as thick at its ends as in its body. The far corners
   // are ┌ and └. No border and no `absolute` piece: three rows in normal flow. Pushed right; one blank cell of
   // padding each side of the text. A spacer on its left sets the width: 'hello' is 5 cells + the mark (2) + the
   // chrome (4) + a cell the engine's row keeps free at its end = 12, and a cell on the right stays free, so
   // 100 - 1 - 12 = 87.
   expect(await bubbleOf($, user())).toEqual({
-    color: '#8A8A8A', bar: { char: '▎', color: '#8A8A8A', inverse: true }, caps: ['▀', '▄'], corners: ['┌', '└'],
+    color: '#8A8A8A', bar: { char: '▎', color: '#8A8A8A', inverse: true }, caps: [], corners: ['┌', '└'],
     absolute: 0, padding: 1, side: 'flex-end', spacer: 87,
   })
 
   // Claude's: orange, NO thin line on its left: the bold orange bar (the left 6/8 block `▊`) stands there, with
-  // half-block caps. Pushed left; the spacer on its right sets the width. 'hi' is 2 cells + the mark (2)
+  // the thin lines across its column. Pushed left; the spacer on its right sets the width. 'hi' is 2 cells + the mark (2)
   // + the chrome (4) = 8, so 100 - 8 = 92 are left over.
   expect(await bubbleOf($, reply('hi'))).toEqual({
-    color: '#D97757', bar: { char: '▊', color: '#D97757', inverse: false }, caps: ['▀', '▄'], corners: ['┐', '┘'],
+    color: '#D97757', bar: { char: '▊', color: '#D97757', inverse: false }, caps: [], corners: ['┐', '┘'],
     absolute: 0, padding: 1, side: 'flex-start', spacer: 92,
   })
   // Hangul is two cells a character: 4 + 6 = 10, so 90.
@@ -826,14 +827,27 @@ test('a code block has its own copy icon', async ($, on) => {
   expect(w.toasts.at(-1)).toBe('copied the code')
   await ui.unmount()
 
-  // A block still being written, or icons off: the engine's block alone.
+  // The code sits on a background (a neutral grey) that the block's row stretches across, one rectangle whatever
+  // the lines hold; the icon's row is below it, outside the background, so the icon is never cut or covered.
+  const backgrounds = async (row: unknown) => {
+    const shown = (await mount(row)) as unknown as Mounted
+    const found = (await shown.findAll({ type: 'Box' })).map(b => b.props).filter(b => b.backgroundColor !== undefined)
+    await shown.unmount()
+
+    return found.map(b => b.backgroundColor)
+  }
+  expect(await backgrounds(codeRow('const a = 1\nconst much_longer_line = 2'))).toEqual(['#595959'])
+
+  // A block still being written: the engine's block alone. Icons off: the background stays, the icon goes.
   ui = await mount(codeRow('const a', false))
   expect((await iconOf(ui, 'copycode:cb1')).hasButton).toBe(false)
   await ui.unmount()
+  expect(await backgrounds(codeRow('const a', false))).toEqual([])
   await runEcm($, 'copy off')
   ui = await mount(codeRow('const a = 1'))
   expect((await iconOf(ui, 'copycode:cb1')).hasButton).toBe(false)
   await ui.unmount()
+  expect(await backgrounds(codeRow('const a = 1'))).toEqual(['#595959'])
 })
 
 test('/ecm copy last and image', async ($, on) => {
@@ -1174,7 +1188,7 @@ test('a bubble follows its row: three flow rows, bars and lines sized by their n
     // 400 rows of each, far more than a reply has; none is a count that came from the text.
     expect(texts.filter(t => t.text?.includes('\n')).map(t => t.text?.split('\n').filter(Boolean).length)).toEqual([400, 400])
     // The two thin top and bottom lines are drawn in full.
-    expect(texts.filter(t => t.text?.startsWith('─')).map(t => t.text?.length)).toEqual([500, 500])
+    expect(texts.filter(t => t.text?.startsWith('─') && (t.text?.length ?? 0) > 1).map(t => t.text?.length)).toEqual([500, 500])
   }
 })
 
@@ -1196,4 +1210,30 @@ test('/ecm img with no argument says how to use it and what is pinned; there is 
   expect((await runEcm($, 'img')).text).toBe('usage: /ecm img <path> | --open <path> | off (showing a.png)')
   expect((await runEcm($, 'img off')).text).toBe('img: hidden')
   expect((await runEcm($, 'img /x/a.png')).text).toBe('img: [img: a.png 800x400 · /ecm img --open /x/a.png]')
+})
+
+// A bubble's width is counted from what the engine draws, not from the raw text: a table is wider than its
+// source line (a blank each side of every cell and a border between), a code line's tab runs to a tab stop, an
+// emoji and a full-width letter are two cells.
+test('bubble widths: tables, fenced code, tabs, emoji and full-width letters', async ($, on) => {
+  engineRow(on)
+  copyWorld(on, { bubbles: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const spacerOf = async (text: string, columns = 100) =>
+    (await bubbleOf($, { ...REPLY, viewport: { columns, rows: 40 }, props: { text, isFirstOfReply: true } })).spacer
+
+  const table = '| 항목 | Item | 설명 | Status |\n|---|---|---|---|\n| 말풍선 | bubble | 한글과 English가 섞인 셀 | ✅ done |\n| 복사 아이콘 | copy icon | hover | in progress |'
+  // Columns 11, 9, 24, 11: 13 + 11 + 26 + 13, five borders, two cells of slack = 70; + mark and chrome (6) = 76.
+  expect(await spacerOf(table)).toBe(100 - 76)
+  // A table wider than the screen takes the screen.
+  expect(await spacerOf('| ' + 'x'.repeat(200) + ' |\n|---|\n| y |')).toBe(1)
+
+  // A code line counts with its tab at most eight cells; the fence lines are not drawn.
+  expect(await spacerOf('```js\nab\tc\n```')).toBe(100 - (2 + 8 + 1 + 2 + 6)) // "ab", a tab as eight cells, "c", the block's indent: 13 cells + 6
+  expect(await spacerOf('```js\n' + 'x'.repeat(300) + '\n```')).toBe(1)
+
+  // Emoji and full-width letters are two cells each: 4 + 6 = 10 cells of text, + 6.
+  expect(await spacerOf('😀🚀')).toBe(100 - (4 + 6))
+  expect(await spacerOf('ＡＢ')).toBe(100 - (4 + 6))
+  expect(await spacerOf('✅⭐')).toBe(100 - (4 + 6))
 })
