@@ -128,7 +128,7 @@ Keys on the pinned picture's band: `f` fold, `h` hide, `c` copy. They work once 
 | --- | --- | --- |
 | Your message, Claude's reply | on a row of its own just below it, two cells in from the left (from the right for your bubble) | the raw text, markdown as written |
 | A code block | on the row just below the block | the code only: no fence lines, no language |
-| A picture | beside its fold line | the picture, as an image |
+| A picture | on a row just below the picture (beside its fold line with `/ecm copy icons always`) | the picture, as an image |
 
 A toast says what was copied, or why not. Text goes through Claude Code's own clipboard path. The icon's row is reserved
 whether or not the icon shows, so nothing moves when it appears; `/ecm copy icons off` removes the row.
@@ -162,7 +162,7 @@ Three constants in `hooks/register.tsx` are not commands:
 
 - `BAR_STYLE`: the bar's thickness. `three-quarter` (default, 75% of a cell), `full` (a whole cell) or `line` (a heavy
   line, about a tenth of a cell).
-- `CODE_BG`: the code block background, `#595959`.
+- `CODE_BG`: the code block background, `#303030`.
 - `CLAUDE_COLOR` and `USER_COLOR`: `#D97757` and `#8A8A8A`.
 
 ## Terminals
@@ -185,8 +185,8 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
 - The bar's ends and the thin lines: the 75% bar has no half-height block to end on at the middle of a row, where the
   lines run. So the bar runs between the top and bottom lines and the lines pass over its column, which leaves half a
   row between the bar's end and the line.
-- The code block background is one fixed grey: a plugin cannot read the terminal's theme. It reads on dark themes; on a
-  light theme the contrast with dark text is moderate. Change `CODE_BG` if needed.
+- The code block background is one fixed dark grey (`#303030`): a plugin cannot read the terminal's theme. It is made for
+  dark themes; on a light theme the code's dark text is hard to read on it, so change `CODE_BG` there.
 - A bubble's width is counted from the text: wide characters and emoji as two cells, a table from its columns, code
   with tabs as eight cells. A case the count misjudges can wrap inside its frame.
 - Not framed: slash command lines, notifications, other sessions' messages, summaries, and blocks with no text.

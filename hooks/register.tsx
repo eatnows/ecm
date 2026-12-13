@@ -96,9 +96,11 @@ const BARS = {
     right: { body: '┃', top: '┒', bottom: '┚', inverse: false },
   },
 }[BAR_STYLE]
-// The code block's background: a neutral mid grey, readable under light and dark text alike (a plugin cannot read
-// the terminal's theme). The engine draws no background of its own behind code, only syntax colours on the text.
-const CODE_BG = '#595959'
+// The code block's background: a dark grey a little lighter than a dark terminal's own (#1e1e1e to #282828) and
+// close to the engine's background behind your message (#373737), so code stands out without glaring. A plugin
+// cannot read the terminal's theme, so it is made for dark themes. The engine draws no background of its own behind
+// code, only syntax colours on the text.
+const CODE_BG = '#303030'
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 // An absolute or ~ path to a picture; not the tail of a URL.
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
@@ -168,23 +170,27 @@ const pictureRows = (
       />
     )
 
-    // The picture is the hover scope: the pointer anywhere over it shows the icon.
+    // The picture is the hover scope: the pointer over it shows the icon. A fold line is a Button, and the
+    // terminal does not count the pointer over a Button (or the row it sits in) as over the scope, so an
+    // icon beside it could not be reached: moving the pointer to it from the picture hid it first. The
+    // icon goes on a row of its own below the picture, inside the scope, as a message's icon does; that row
+    // is kept (empty) so showing the icon moves nothing. With `always` the icon is beside the fold line.
     return (
       <Box key={`hv:pic:${key}`} flexDirection="column">
         <Box gap={1}>
           <Button key={`fold:${key}`} label={label} onPress={() => toggle($, key)} {...keys} />
-          {mode === 'off' ? null : mode === 'always' ? (
-            copyButton
-          ) : (
-            // Beside the fold line, in the same row: showing it changes no row's height.
-            <Box display="none" hover={{ display: 'flex' }}>
-              {copyButton}
-            </Box>
-          )}
+          {mode === 'always' ? copyButton : null}
         </Box>
         {isOpen && (
           <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
         )}
+        {mode === 'hover' ? (
+          <Box height={1}>
+            <Box display="none" hover={{ display: 'flex' }}>
+              {copyButton}
+            </Box>
+          </Box>
+        ) : null}
       </Box>
     )
   })

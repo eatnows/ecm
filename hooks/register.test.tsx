@@ -836,7 +836,7 @@ test('a code block has its own copy icon', async ($, on) => {
 
     return found.map(b => b.backgroundColor)
   }
-  expect(await backgrounds(codeRow('const a = 1\nconst much_longer_line = 2'))).toEqual(['#595959'])
+  expect(await backgrounds(codeRow('const a = 1\nconst much_longer_line = 2'))).toEqual(['#303030'])
 
   // A block still being written: the engine's block alone. Icons off: the background stays, the icon goes.
   ui = await mount(codeRow('const a', false))
@@ -847,7 +847,7 @@ test('a code block has its own copy icon', async ($, on) => {
   ui = await mount(codeRow('const a = 1'))
   expect((await iconOf(ui, 'copycode:cb1')).hasButton).toBe(false)
   await ui.unmount()
-  expect(await backgrounds(codeRow('const a = 1'))).toEqual(['#595959'])
+  expect(await backgrounds(codeRow('const a = 1'))).toEqual(['#303030'])
 })
 
 test('/ecm copy last and image', async ($, on) => {
@@ -932,6 +932,12 @@ test('a picture\'s copy icon: beside the fold line on hover; macOS only; cleans 
   expect(icon.hasButton).toBe(true)
   expect(icon.label).toBe(' ⧉   ')
   expect(icon.display).toBe('none') // hover is the default
+  // The terminal does not count the pointer over a fold Button (or its row) as over the picture, so an icon beside the
+  // fold line could not be reached: it hid as the pointer moved toward it. It is on a row of its own below the
+  // picture, inside the hover scope, as a message's icon is; the fold line has no icon beside it.
+  const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  expect(boxes.filter(b => b.gap === 1 && b.display === 'none')).toEqual([])
+  expect(boxes.some(b => b.height === 1)).toBe(true)
   await ui.press({ key: 'copy-image:r:toolu_f' })
   expect(w.toasts.at(-1)).toBe('could not copy image: copying an image needs macOS')
   expect(ran).toEqual([]) // nothing was run off macOS
