@@ -27,6 +27,10 @@ const labels = atom({ plugin: 'ecm', key: 'labels' } as const, false, {
 const bubbles = atom({ plugin: 'ecm', key: 'bubbles' } as const, true, {
   shape: 'bubbles-1',
 })
+// The look of a bubble's thin lines: `solid`, `dashed`, `cloud` or `cloud2` (BUBBLE_STYLES). Kept in $.store.
+const bubbleStyle = atom({ plugin: 'ecm', key: 'bubbleStyle' } as const, 'solid', {
+  shape: 'bubble-style-1',
+})
 // The copy icon on a message, a code block and a picture: shown while the pointer is
 // over it (`hover`), dimmed all the time (`always`), or not drawn (`off`). Kept in
 // $.store; the /ecm copy commands work whatever it is.
@@ -682,6 +686,20 @@ const barColumn = (
   )
 }
 
+// The thin lines of a bubble, by style. `top` and `bottom` are what the lines are drawn with, `left` and `right` the sides,
+// and `tl tr bl br` the corners on the side with no bar (on the bar's side the lines run across the bar's column). Every
+// character is one cell wide in JetBrains Mono and Menlo, so no width the bubbles count changes with the style. The
+// box-drawing ones are drawn by the terminal itself.
+//   solid ┌──┐ │ └──┘    dashed ╭╌╌╮ ┆ ╰╌╌╯    cloud ⎛∩∩⎞ ( ) ⎝∪∪⎠    cloud2 ╭~~╮ ( ) ╰~~╯
+type BubbleLines = { top: string; bottom: string; left: string; right: string; tl: string; tr: string; bl: string; br: string }
+const BUBBLE_STYLES: Record<string, BubbleLines> = {
+  solid: { top: '─', bottom: '─', left: '│', right: '│', tl: '┌', tr: '┐', bl: '└', br: '┘' },
+  dashed: { top: '╌', bottom: '╌', left: '┆', right: '┆', tl: '╭', tr: '╮', bl: '╰', br: '╯' },
+  cloud: { top: '∩', bottom: '∪', left: '(', right: ')', tl: '⎛', tr: '⎞', bl: '⎝', br: '⎠' },
+  cloud2: { top: '~', bottom: '~', left: '(', right: ')', tl: '╭', tr: '╮', bl: '╰', br: '╯' },
+}
+const BUBBLE_STYLE_NAMES = Object.keys(BUBBLE_STYLES)
+
 // A bubble's plain rectangle, built in normal flow around the engine's row: a top line, the row
 // between a bar and a thin line, a bottom line. The bar is on `side`; the other side has the thin
 // line, and the bar side has no thin line at all. Three rows in a column, no `absolute` piece and
@@ -692,19 +710,21 @@ const barColumn = (
 //    ▄──────┐        ┌──────▄
 //    ▊ text │        │ text ▎        (▎ is drawn inverse: the bar is its right 6/8)
 //    ▀──────┘        └──────▀
-const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', content: unknown) => {
+const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', content: unknown, lines: BubbleLines = BUBBLE_STYLES.solid!) => {
   const { Box, Text } = ui
   const bar = BARS[side]
-  const corner = (up: boolean) => (side === 'left' ? (up ? '┐' : '┘') : up ? '┌' : '└')
+  const corner = (up: boolean) => (side === 'left' ? (up ? lines.tr : lines.br) : up ? lines.tl : lines.bl)
   const edge = (up: boolean) => {
-    const cap = <Text color={color}>{up ? bar.top : bar.bottom}</Text>
+    // A bar with caps (`full`, `line`) keeps them; the 75% bar has none, so the line itself runs across its column.
+    const capChar = bar.top === '─' ? (up ? lines.top : lines.bottom) : up ? bar.top : bar.bottom
+    const cap = <Text color={color}>{capChar}</Text>
     const turn = <Text color={color}>{corner(up)}</Text>
 
     return (
       <Box>
         {side === 'left' ? cap : turn}
         <Box width={0} flexGrow={1} height={1} overflow="hidden">
-          <Text color={color}>{'─'.repeat(500)}</Text>
+          <Text color={color}>{(up ? lines.top : lines.bottom).repeat(500)}</Text>
         </Box>
         {side === 'left' ? turn : cap}
       </Box>
@@ -713,7 +733,7 @@ const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', conten
   const far = (
     <Box flexDirection="column" width={1} flexShrink={0}>
       <Box height={1} flexGrow={1} overflow="hidden">
-        <Text color={color}>{'│\n'.repeat(400)}</Text>
+        <Text color={color}>{`${side === 'left' ? lines.right : lines.left}\n`.repeat(400)}</Text>
       </Box>
     </Box>
   )
@@ -794,6 +814,13 @@ const setQuote = async ($: Call, isOn: boolean) => {
 // labels have to stand in, or a narrow terminal would show neither.
 const isBubbled = async ($: Call, columns: number | undefined) =>
   (await read($, bubbles)) && (columns ?? 100) >= MIN_BUBBLE_COLUMNS
+
+const bubbleLines = async ($: Call) => BUBBLE_STYLES[(await read($, bubbleStyle)) as string] ?? BUBBLE_STYLES.solid!
+
+const setBubbleStyle = async ($: Call, name: string) => {
+  await update($, bubbleStyle, () => name)
+  await $.store.set('bubbleStyle', name)
+}
 
 const setBubbles = async ($: Call, isOn: boolean) => {
   await update($, bubbles, () => isOn)
@@ -876,13 +903,15 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ecm',
       description: 'ecm mods: pictures (img, fold, unfold), labels, bubbles, quote, copy',
-      argumentHint: 'img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]',
+      argumentHint: 'img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
     // A saved on or off is followed (the atom starts on); only a missing key leaves the default.
     const savedBubbles = await $.store.get('bubbles').catch(() => undefined)
     if (typeof savedBubbles === 'boolean') await update($, bubbles, () => savedBubbles)
+    const savedStyle = await $.store.get('bubbleStyle').catch(() => undefined)
+    if (typeof savedStyle === 'string' && BUBBLE_STYLE_NAMES.includes(savedStyle)) await update($, bubbleStyle, () => savedStyle)
     const savedQuote = await $.store.get('quote').catch(() => undefined)
     if (typeof savedQuote === 'boolean') await update($, quote, () => savedQuote)
     const savedGlyph = await $.store.get('copyGlyph').catch(() => undefined)
@@ -972,10 +1001,25 @@ export const register: Register = on => {
 
       return say(`bubbles ${rest}`)
     }
-    if (word === 'bubbles') return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'} (/ecm bubbles on|off)`)
+    if (word === 'bubbles' && rest === 'style') {
+      const current = (await read($, bubbleStyle)) as string
+      if (third === undefined) return say(`bubble style is ${current}: /ecm bubbles style ${BUBBLE_STYLE_NAMES.join('|')}`)
+      if (!BUBBLE_STYLE_NAMES.includes(third)) {
+        const message = `no bubble style "${third}": ${BUBBLE_STYLE_NAMES.join(' | ')}`
+        $.ui.toast(message)
+
+        return say(message)
+      }
+      await setBubbleStyle($, third)
+
+      return say(`bubble style ${third}`)
+    }
+    if (word === 'bubbles') {
+      return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'}, style ${(await read($, bubbleStyle)) as string} (/ecm bubbles on|off · /ecm bubbles style ${BUBBLE_STYLE_NAMES.join('|')})`)
+    }
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]')
+    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]')
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -1287,7 +1331,7 @@ export const register: Register = on => {
     return (
       <Box justifyContent="flex-end" paddingRight={1}>
         <Box width={spacer} flexShrink={0} />
-        {bubbleFrame(ui, USER_COLOR, 'right', await next(e)) as never}
+        {bubbleFrame(ui, USER_COLOR, 'right', await next(e), await bubbleLines($)) as never}
       </Box>
     )
   })
@@ -1305,7 +1349,7 @@ export const register: Register = on => {
 
     return (
       <Box justifyContent="flex-start">
-        {bubbleFrame(ui, CLAUDE_COLOR, 'left', await next(e)) as never}
+        {bubbleFrame(ui, CLAUDE_COLOR, 'left', await next(e), await bubbleLines($)) as never}
         <Box width={spacer} flexShrink={0} />
       </Box>
     )

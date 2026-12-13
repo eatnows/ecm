@@ -10,6 +10,8 @@ declare module 'claude-code' {
       labels: Shaped<boolean>
       // Whether the person's text is a right bubble and Claude's a left one (on by default); also kept in $.store.
       bubbles: Shaped<boolean>
+      // The look of a bubble's thin lines: 'solid' (default), 'dashed', 'cloud' or 'cloud2'; also kept in $.store as bubbleStyle.
+      bubbleStyle: Shaped<string>
       // When the copy icons show: 'hover', 'always' or 'off'; also kept in $.store.
       // Whether Claude's reply has a bold yellow line down its left; also kept in $.store.
       quote: Shaped<boolean>

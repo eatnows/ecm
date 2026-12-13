@@ -124,6 +124,24 @@ claude plugin marketplace remove ecm   # optional: also forget the marketplace
 - **`/ecm` does nothing**: check `claude plugin list` shows it enabled, then run `/reload-plugins` or restart.
 - **Claude Code older than 2.1.275**: update Claude Code first.
 
+## Bubble styles
+
+`/ecm bubbles style <name>` changes the thin lines of the bubbles; the bar is the same in all of them, and so is the width
+(every character is one cell wide in JetBrains Mono and Menlo). The quote line and the code block background are not
+affected.
+
+| Style | Lines |
+| --- | --- |
+| `solid` (default) | `┌──┐` `│` `└──┘` |
+| `dashed` | rounded corners, dashed lines: `╭╌╌╮` `┆` `╰╌╌╯` |
+| `cloud` | arches: `⎛∩∩⎞` `(` `)` `⎝∪∪⎠` |
+| `cloud2` | waves: `╭~~╮` `(` `)` `╰~~╯` |
+
+![The four bubble styles, one under the other](docs/images/bubble-styles.png)
+
+This image is a render of the text and colours of a real session, not a screenshot. `cloud` repeats its arches along the
+whole line, which is heavy on a long message.
+
 ## Commands
 
 Everything is under `/ecm`. A command with no argument (`/ecm bubbles`, `/ecm quote`, `/ecm labels`) shows the current
@@ -134,6 +152,7 @@ setting.
 | Command | Does |
 | --- | --- |
 | `/ecm bubbles on` · `off` | Bubbles for your text and Claude's. |
+| `/ecm bubbles style` `solid` · `dashed` · `cloud` · `cloud2` | The look of the bubbles' thin lines (below). With no name it shows the current style. |
 | `/ecm quote on` · `off` | The orange bar down Claude's replies when no bubble is drawn. |
 | `/ecm labels on` · `off` | `you` / `claude` in front of messages. Not drawn on a message that has a bubble. |
 | `/ecm copy icons hover` · `always` · `off` | When the `⧉` icons show: on hover, dimmed all the time, or never. `/ecm copy on` is `hover`. |
@@ -183,6 +202,7 @@ Settings are kept across sessions in Claude Code's store under these keys; the d
 | Key | Values | Default |
 | --- | --- | --- |
 | `bubbles` | `true` / `false` | `true` |
+| `bubbleStyle` | `solid` / `dashed` / `cloud` / `cloud2` | `solid` |
 | `quote` | `true` / `false` | `true` |
 | `labels` | `true` / `false` | `false` |
 | `copy` | `hover` / `always` / `off` | `hover` |

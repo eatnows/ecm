@@ -114,6 +114,22 @@ claude plugin marketplace remove ecm   # 선택: 마켓플레이스 등록도 �
 - **`/ecm` 이 반응 없음**: `claude plugin list` 에서 enabled 인지 확인하고 `/reload-plugins` 를 실행하거나 다시 시작하세요.
 - **Claude Code 가 2.1.275 보다 낮음**: Claude Code 를 먼저 업데이트하세요.
 
+## 말풍선 스타일
+
+`/ecm bubbles style <이름>` 은 말풍선의 얇은 선 모양을 바꿉니다. 막대는 모든 스타일에서 같고 폭도 같습니다(모든 문자가 JetBrains Mono 와 Menlo 에서 한 칸 폭).
+인용선과 코드블록 배경에는 영향이 없습니다.
+
+| 스타일 | 선 |
+| --- | --- |
+| `solid`(기본) | `┌──┐` `│` `└──┘` |
+| `dashed` | 둥근 모서리, 점선: `╭╌╌╮` `┆` `╰╌╌╯` |
+| `cloud` | 아치: `⎛∩∩⎞` `(` `)` `⎝∪∪⎠` |
+| `cloud2` | 물결: `╭~~╮` `(` `)` `╰~~╯` |
+
+![네 가지 말풍선 스타일을 위에서 아래로](docs/images/bubble-styles.png)
+
+이 이미지는 실제 세션의 글자와 색을 다시 그린 것이며 스크린샷이 아닙니다. `cloud` 는 아치가 선 전체에 반복되어 긴 메시지에서 무겁습니다.
+
 ## 명령
 
 모두 `/ecm` 아래에 있습니다. 인자 없이 쓰면(`/ecm bubbles`, `/ecm quote`, `/ecm labels`) 현재 설정을 보여 줍니다.
@@ -123,6 +139,7 @@ claude plugin marketplace remove ecm   # 선택: 마켓플레이스 등록도 �
 | 명령 | 동작 |
 | --- | --- |
 | `/ecm bubbles on` · `off` | 내 글과 Claude 글의 말풍선. |
+| `/ecm bubbles style` `solid` · `dashed` · `cloud` · `cloud2` | 말풍선 얇은 선의 모양(아래). 이름 없이 쓰면 현재 스타일을 보여 줍니다. |
 | `/ecm quote on` · `off` | 말풍선이 없을 때 Claude 답변 왼쪽의 주황 막대. |
 | `/ecm labels on` · `off` | 메시지 앞의 `you` / `claude`. 말풍선이 있는 메시지에는 그리지 않습니다. |
 | `/ecm copy icons hover` · `always` · `off` | `⧉` 아이콘이 보이는 때: 호버할 때, 항상 흐리게, 또는 안 보임. `/ecm copy on` 은 `hover` 입니다. |
@@ -170,6 +187,7 @@ Cmd+V 는 터미널이 글자만 붙여넣는 키라 이미지가 가지 않고,
 | 키 | 값 | 기본값 |
 | --- | --- | --- |
 | `bubbles` | `true` / `false` | `true` |
+| `bubbleStyle` | `solid` / `dashed` / `cloud` / `cloud2` | `solid` |
 | `quote` | `true` / `false` | `true` |
 | `labels` | `true` / `false` | `false` |
 | `copy` | `hover` / `always` / `off` | `hover` |

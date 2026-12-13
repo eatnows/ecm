@@ -486,13 +486,13 @@ test('bubbles: on by default; yours on the right, Claude\'s on the left', async 
 
   // On by default (nothing saved), so a new install looks like a chat.
   expect((await bubbleOf($, user())).color).toBe('#8A8A8A')
-  expect((await run('bubbles')).text).toBe('bubbles are on (/ecm bubbles on|off)')
+  expect((await run('bubbles')).text).toBe('bubbles are on, style solid (/ecm bubbles on|off · /ecm bubbles style solid|dashed|cloud|cloud2)')
 
   // Turning them off sticks (kept across sessions), and on again.
   expect((await run('bubbles off')).text).toBe('bubbles off')
   expect(stored).toBe(false)
   expect((await bubbleOf($, user())).color).toBeUndefined()
-  expect((await run('bubbles')).text).toBe('bubbles are off (/ecm bubbles on|off)')
+  expect((await run('bubbles')).text).toBe('bubbles are off, style solid (/ecm bubbles on|off · /ecm bubbles style solid|dashed|cloud|cloud2)')
   expect((await run('bubbles on')).text).toBe('bubbles on')
   expect(stored).toBe(true)
 
@@ -1130,7 +1130,7 @@ test('bubbles: nothing saved is on; a saved off or on is followed and kept', asy
   // A new install: bubbles, with no key written (nothing is saved just by starting).
   await start()
   expect((await bubbleOf($, wide)).color).toBe('#8A8A8A')
-  expect((await runEcm($, 'bubbles')).text).toBe('bubbles are on (/ecm bubbles on|off)')
+  expect((await runEcm($, 'bubbles')).text).toBe('bubbles are on, style solid (/ecm bubbles on|off · /ecm bubbles style solid|dashed|cloud|cloud2)')
   expect('bubbles' in store).toBe(false)
 
   // The person turns them off: that is saved, and the next start follows it (the default does not win).
@@ -1138,7 +1138,7 @@ test('bubbles: nothing saved is on; a saved off or on is followed and kept', asy
   expect(store.bubbles).toBe(false)
   await start()
   expect((await bubbleOf($, wide)).color).toBeUndefined()
-  expect((await runEcm($, 'bubbles')).text).toBe('bubbles are off (/ecm bubbles on|off)')
+  expect((await runEcm($, 'bubbles')).text).toBe('bubbles are off, style solid (/ecm bubbles on|off · /ecm bubbles style solid|dashed|cloud|cloud2)')
 
   // Saved on: on. A value that is not on or off (hand-edited) leaves the default.
   store.bubbles = true
@@ -1379,4 +1379,68 @@ test('a message has a second icon beside the copy icon: a small picture where pi
   delete env.HERDR_ENV
   env.TERM_PROGRAM = 'Apple_Terminal'
   expect(await cardOf(rows[0][0], 'card:m1')).toEqual({ hasButton: true, label: ' ◫   ', icon: undefined })
+})
+
+// The thin lines of a bubble come in four styles. The bar's side has no line (the top and bottom lines run across the bar's
+// column), the other side has the style's side character and corners; every character is one cell wide, so the width a
+// bubble is given (its spacer) does not depend on the style.
+test('/ecm bubbles style: solid, dashed, cloud and cloud2 draw their lines; kept; a wrong name is refused', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on, { bubbles: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const linesOf = async (row: unknown) => {
+    const ui = (await $.ui.mount(row as never)) as unknown as Mounted
+    const texts = ((await ui.findAll({ type: 'Text' })) as unknown as { text?: string }[]).map(t => t.text ?? '')
+    const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+    await ui.unmount()
+    const edges = texts.filter(t => t.length === 500)
+    const far = texts.find(t => t.includes('\n') && !t.startsWith('▊') && !t.startsWith('▎'))!.split('\n')[0]
+    const turns = texts.filter(t => t.length === 1 && !'▄▀▊▎'.includes(t))
+    const spacer = boxes.find(b => b.flexShrink === 0 && b.flexDirection === undefined)?.width
+
+    return { top: edges[0]![0], bottom: edges[1]![0], far, turns, spacer, edgeLengths: edges.map(t => t.length) }
+  }
+  const reply = replyRow('hi')
+  const mine = { ...USER, viewport: { columns: 100, rows: 40 } }
+
+  // [top, bottom, far side of Claude's (right), far side of yours (left), Claude's corners (tr, br), your corners (tl, bl)]
+  const expected: Record<string, [string, string, string, string, string[], string[]]> = {
+    solid: ['─', '─', '│', '│', ['┐', '┘'], ['┌', '└']],
+    dashed: ['╌', '╌', '┆', '┆', ['╮', '╯'], ['╭', '╰']],
+    cloud: ['∩', '∪', ')', '(', ['⎞', '⎠'], ['⎛', '⎝']],
+    cloud2: ['~', '~', ')', '(', ['╮', '╯'], ['╭', '╰']],
+  }
+  let spacer: unknown
+  let mineSpacer: unknown
+  for (const [name, [top, bottom, right, left, claudeTurns, yourTurns]] of Object.entries(expected)) {
+    expect((await runEcm($, `bubbles style ${name}`)).text).toBe(`bubble style ${name}`)
+    expect(w.store.bubbleStyle).toBe(name) // kept across sessions
+    const c = await linesOf(reply)
+    // The one-cell texts in order: the line over the bar's column (the style's own line character), then the corner.
+    expect([c.top, c.bottom, c.far, c.turns, c.edgeLengths]).toEqual([top, bottom, right, [top, claudeTurns[0], bottom, claudeTurns[1]], [500, 500]])
+    const u = await linesOf(mine)
+    expect([u.top, u.bottom, u.far, u.turns, u.edgeLengths]).toEqual([top, bottom, left, [yourTurns[0], top, yourTurns[1], bottom], [500, 500]])
+    // Every character is one cell: the same spacer, so the same width, whatever the style.
+    spacer ??= c.spacer
+    mineSpacer ??= u.spacer
+    expect([c.spacer, u.spacer]).toEqual([spacer, mineSpacer])
+  }
+
+  // No name shows the style and the list; a wrong one is refused with a toast and the style stays.
+  expect((await runEcm($, 'bubbles style')).text).toBe('bubble style is cloud2: /ecm bubbles style solid|dashed|cloud|cloud2')
+  expect((await runEcm($, 'bubbles style wavy')).text).toBe('no bubble style "wavy": solid | dashed | cloud | cloud2')
+  expect(w.toasts.at(-1)).toBe('no bubble style "wavy": solid | dashed | cloud | cloud2')
+  expect(w.store.bubbleStyle).toBe('cloud2')
+  expect((await runEcm($, 'bubbles')).text).toMatch(/^bubbles are on, style cloud2 /)
+})
+
+test('the bubble style is solid by default, restored from the store at the start, and a bad saved value is ignored', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on, { bubbles: true, bubbleStyle: 'dashed' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await runEcm($, 'bubbles style')).text).toMatch(/^bubble style is dashed/)
+
+  w.store.bubbleStyle = 'wavy'
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await runEcm($, 'bubbles style')).text).toMatch(/^bubble style is dashed/) // the earlier value stays: a bad one is not taken
 })
