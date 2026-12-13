@@ -17,6 +17,7 @@ const CELL_H = 16
 // Fallback sizes (longest side) when a converted PNG is still over MAX_BYTES.
 const SIZES = [1600, 1000, 600]
 // An absolute or ~ path to a picture; not the tail of a URL.
+const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
 type Pic = { png: string; width: number; height: number }
@@ -26,6 +27,20 @@ type Call = EngineInterface
 // ponytail: lost on reload and never trimmed; a bounded LRU if sessions get huge.
 const memo = new Map<string, Promise<Pic | null>>()
 let home = ''
+
+// Read's file_path by tool_use_id: a Read result carries bytes, not the path.
+// ponytail: lost on reload, so a result drawn after a reload shows a bare alt.
+const readPaths = new Map<string, string>()
+
+// What stands where the picture cannot be drawn (the terminal is not known to
+// the engine as one that can, e.g. inside Herdr): the name and how to open it.
+const altFor = (path?: string, size?: Pic) => {
+  if (path === undefined) return '[image]'
+  const quoted = /\s/.test(path) ? `"${path}"` : path
+  const dims = size === undefined ? '' : ` ${size.width}x${size.height}`
+
+  return `[img: ${path.split('/').pop()}${dims} · /img --open ${quoted}]`
+}
 
 const once = (key: string, make: () => Promise<Pic | null>) => {
   if (!memo.has(key)) memo.set(key, make().catch(() => null))
@@ -116,13 +131,32 @@ const readImage = (output: unknown): string | undefined => {
   return o?.type === 'image' && typeof o.file?.base64 === 'string' ? o.file.base64 : undefined
 }
 
+// Inside Herdr the engine reads the terminal as "libghostty", which it does not
+// know as a picture-capable one, so it draws the alt text. One toast says how
+// to turn pictures on; nothing is changed here.
+const herdrHint = async ($: Call) => {
+  const env = await $.process
+    .run(['sh', '-c', 'printf "%s|%s" "$HERDR_ENV" "$CLAUDE_CODE_FORCE_TERMINAL_IMAGES"'])
+    .then(r => r.stdout, () => '')
+  if (env === '1|') {
+    $.ui.toast('Herdr 안에서는 그림이 글자로만 보입니다. CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1 claude 로 실행하거나 /img --open <경로> 를 쓰세요.')
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'img',
       description: 'Show a picture (png, jpg, heic, ...) above the prompt',
-      argumentHint: '<path> | off',
+      argumentHint: '<path> | --open <path> | off',
     })
+    await herdrHint($)
+
+    return next(e)
+  })
+
+  on('tool.call', { tool: 'Read' }, ($, e, next) => {
+    if (e.tool_use_id !== undefined) readPaths.set(e.tool_use_id, e.file_path)
 
     return next(e)
   })
@@ -139,11 +173,24 @@ export const register: Register = on => {
       return say('img: hidden')
     }
 
+    if (arg === '--open' || arg.startsWith('--open ')) {
+      const target = await expand($, arg.slice(6).trim().replace(/^(['"])(.*)\1$/, '$2'))
+      // `open` runs whatever the path is: only an absolute path to a picture.
+      if (!target.startsWith('/') || !OPENABLE.test(target)) {
+        return say('usage: /img --open <absolute path to a png/jpg/gif/webp/heic>')
+      }
+      const stat = await $.fs.stat(target).catch(() => null)
+      if (stat === null || stat.kind !== 'file') return say(`img: no such file: ${target}`)
+      const ran = await $.process.run(['open', target]).catch(() => null)
+
+      return say(ran !== null && ran.exitCode === 0 ? `img: opened ${target}` : `img: open failed: ${target}`)
+    }
+
     const path = await expand($, arg)
     const pic = await toPng($, { path }).catch(() => null)
     if (pic === null) return say(`img: not a picture I can show: ${path}`)
 
-    const box: Shown = { ...pic, alt: `[img: ${path.split('/').pop()} ${pic.width}x${pic.height}]` }
+    const box: Shown = { ...pic, alt: altFor(path, pic) }
     await update($, shown, () => box)
 
     return say(`img: ${box.alt}`)
@@ -183,19 +230,20 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt="[image]" />
+        <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(readPaths.get(e.props.tool_use_id), pic)} />
       </Box>
     )
   })
 
   // Automatic (a), folded: Read runs are one count line, so the group draws them.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
-    const pics: Pic[] = []
+    const pics: { pic: Pic; path?: string }[] = []
     for (const call of e.props.calls) {
       const b64 = call.tool === 'Read' && !call.isErrored ? readImage(call.output) : undefined
       if (b64 === undefined || pics.length >= MAX_PER_ROW) continue
       const pic = await once(`r:${call.tool_use_id}`, () => toPng($, { base64: b64 }))
-      if (pic !== null) pics.push(pic)
+      const path = (call.input as { file_path?: string } | undefined)?.file_path
+      if (pic !== null) pics.push({ pic, path })
     }
     if (pics.length === 0) return next(e)
 
@@ -205,10 +253,10 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pics.map(pic => {
+        {pics.map(({ pic, path }) => {
           const fit = fitCells(pic, columns, MAX_ROWS)
 
-          return <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt="[image]" />
+          return <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
         })}
       </Box>
     )
@@ -217,13 +265,13 @@ export const register: Register = on => {
   // Automatic (b): picture paths in the model's text, under that block.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const paths = [...new Set(e.props.text.match(PATH) ?? [])].slice(0, MAX_PER_ROW)
-    const pics: Pic[] = []
+    const pics: { pic: Pic; path: string }[] = []
     for (const raw of paths) {
       const path = await expand($, raw)
       const stat = await $.fs.stat(path).catch(() => null)
       if (stat === null || stat.kind !== 'file') continue
       const pic = await once(`p:${path}:${stat.mtimeMs}:${stat.size}`, () => toPng($, { path }))
-      if (pic !== null) pics.push(pic)
+      if (pic !== null) pics.push({ pic, path })
     }
     if (pics.length === 0) return next(e)
 
@@ -233,10 +281,10 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pics.map(pic => {
+        {pics.map(({ pic, path }) => {
           const fit = fitCells(pic, columns, MAX_ROWS)
 
-          return <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt="[image]" />
+          return <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
         })}
       </Box>
     )
