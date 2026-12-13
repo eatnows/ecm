@@ -3,8 +3,8 @@
 [한국어](README.ko.md)
 
 A collection of mods for the Claude Code terminal, installed as one plugin named `ecm`.
-Currently it holds two features: [picture display](#pictures-img) and [you/claude labels](#labels-ecm-labels).
-More will be added.
+Currently it holds three features: [picture display](#pictures-img), [you/claude labels](#labels-ecm-labels)
+and [chat bubbles](#bubbles-ecm-bubbles). More will be added.
 
 ## Install
 
@@ -105,6 +105,26 @@ claude ⏺ It is a screenshot of …
   left alone. A reply's first block carries the word, its later blocks are indented the same.
 - The label sits beside the row, so the row's own background colour (your prompt's grey) does not reach under it.
   Colours and words are fixed for now.
+
+## Bubbles (`/ecm bubbles`)
+
+Your text on the right, Claude's on the left, like a chat app. Each message sits in a rounded box: cyan for
+you, magenta for Claude. The rows themselves are drawn by Claude Code as before and put inside the box, so
+markdown, colours and code blocks stay.
+
+- `/ecm bubbles on` · `/ecm bubbles off` · `/ecm bubbles` (shows the state). **Off by default**, and the
+  choice is kept across sessions, like labels.
+- Your bubble is as wide as your text, up to 70% of the width, and wraps inside that. Claude's is as wide as
+  its longest line, up to 80%. Both follow a resize.
+- With bubbles on, the `you`/`claude` labels step aside: the side already says who spoke.
+- Only prompts you typed and Claude's replies are boxed. Notifications, messages from other sessions,
+  summaries and pictures are drawn as before (pictures stay under the reply, outside the box).
+- Narrower than 40 columns, bubbles are not drawn.
+
+Limits: Claude Code draws its reply row at full width, so Claude's bubble width is *estimated* from the
+reply's text (wide characters such as Hangul count as two cells); a markdown table or an emoji the estimate
+misjudges may wrap inside its box. A bubble has no fill colour or tail. The box's blank top line (the row's
+own margin) is cancelled with a negative margin.
 
 ## Develop
 
