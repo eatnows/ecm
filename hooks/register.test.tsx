@@ -1,11 +1,13 @@
+import type { EngineInterface } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
-// A real 1x1 PNG: the engine refuses an Image whose bytes are not one.
+// A real 800x400 PNG (solid colour): the engine refuses an Image whose bytes are not one.
 const PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+  'iVBORw0KGgoAAAANSUhEUgAAAyAAAAGQCAIAAADZR5NjAAAF60lEQVR42u3WMQ0AAAgEsZeCVKQiBQ0kjE2q4KZL9QAA8CgSAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwDAYKkAAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAGSwUAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECADBYEgAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQBgsAAAMFgAAAYLAMBgAQBgsAAADBYAgMECAMBgAQAYLAAAgwUAgMECADBYAAAGCwDAYAEAYLAAAAwWAIDBAgDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgCAwQIAwGABABgsAACDBQCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAAgwUAgMECADBYAAAGCwAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAIMFAIDBAgAwWAAABgsAAIMFAGCwAAAMFgAABgsAwGABABgsAAAMFgCAwQIAMFgAAAYLAACDBQBgsAAADBYAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAAAwWAAAGCwDAYAEAGCwAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABABgsAAAMFgCAwQIAMFgAABgsAACDBQBgsAAAMFgAAAYLAMBgAQAYLAAADBYAgMECADBYAAAYLAAAgwUAYLAAADBYAAAGCwDAYAEAYLAAAAwWAIDBAgAwWAAAGCwAAIMFAGCwAAAwWAAABgsAwGABAGCwAAAMFgCAwQIAwGABABgsAACDBQBgsAAAMFgAAAYLAMBgAQBwsZrVbd6mrJpWAAAAAElFTkSuQmCC'
 
 const BAND = {
   plugin: 'img',
+  surface: 'terminal',
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
@@ -18,15 +20,26 @@ const BAND = {
   },
 } as const
 
-test('/img shows the picture, fitted to the band, and the band draws it', async ($, on) => {
+// Nothing sits beneath the mod: this hook stands for the engine's own row.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type On = (event: any, hook: ($: EngineInterface, e: any) => unknown) => unknown
+
+const engineRow = (on: On) =>
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+const read = (on: On, base64 = PNG) => {
+  on('fs.read', () => ({ value: { base64 } }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1000, mtimeMs: 1, isLink: false } }))
+}
+
+test('/img pins the picture, fitted to the band', async ($, on) => {
   on('command.register', () => ({ value: { command: 'img' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  // sips reports a 800x400 PNG
-  on('process.run', () => ({
-    value: { exitCode: 0, stdout: 'pixelWidth: 800\npixelHeight: 400\nformat: png\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
-  }))
-  on('fs.stat', () => ({ value: { kind: 'file', size: 1000, mtimeMs: 0, isLink: false } }))
-  on('fs.read', () => ({ value: { base64: PNG } }))
+  read(on)
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ran = await $.command.run({
@@ -37,23 +50,85 @@ test('/img shows the picture, fitted to the band, and the band draws it', async 
   })
   expect(ran.text).toMatch(/800x400/)
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const ui = await $.ui.mount(BAND)
   const image = await ui.find({ type: 'Image' })
-  // 800x400 at a 2:1 cell: 100 columns wide would be 25 rows, so the 11-row
-  // band (maxRows 12 less the button) decides: 11 rows, 44 columns.
+  // 800x400 px = 100x25 cells; the band has 11 rows (12 less the button): 44x11.
   expect(image?.props.rows).toBe(11)
   expect(image?.props.columns).toBe(44)
   await ui.unmount()
 })
 
-test('no picture, no band row', async ($, on) => {
-  // Nothing sits beneath the plugin: this hook stands for the engine's own band.
-  on('ui.render', ($, e) => {
-    const { Text } = $.ui.resolve(e)
-
-    return <Text>engine</Text>
+test('a Read image result gets the picture under its row, the row kept', async ($, on) => {
+  engineRow(on)
+  const ui = await $.ui.mount({
+    plugin: 'img',
+    surface: 'terminal',
+    component: 'ToolResult',
+    viewport: { columns: 100, rows: 40 },
+    props: {
+      tool_use_id: 'toolu_1',
+      tool: 'Read',
+      isErrored: false,
+      output: { type: 'image', file: { base64: PNG, type: 'image/png', originalSize: 1572 } },
+    },
   })
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  expect((await ui.find({ type: 'Image' }))?.props.rows).toBe(20)
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  await ui.unmount()
+})
+
+test('a Read of text, or an errored Read, stays the engine row alone', async ($, on) => {
+  engineRow(on)
+  for (const [output, isErrored] of [
+    [{ type: 'text', file: { content: 'x' } }, false],
+    [{ type: 'image', file: { base64: PNG } }, true],
+  ] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'img',
+      surface: 'terminal',
+      component: 'ToolResult',
+      props: { tool_use_id: 'toolu_2', tool: 'Read', isErrored, output },
+    })
+    expect(await ui.find({ type: 'Image' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('a picture path in the reply gets the picture under it', async ($, on) => {
+  engineRow(on)
+  read(on)
+  const mount = (text: string) =>
+    $.ui.mount({
+      plugin: 'img',
+      surface: 'terminal',
+      component: 'AssistantMessage',
+      viewport: { columns: 100, rows: 40 },
+      props: { text, isFirstOfReply: true },
+    })
+
+  const ui = await mount('Saved to `/tmp/chart.png` and see https://x.test/a.png')
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  await ui.unmount()
+
+  const none = await mount('no picture here, only a url https://x.test/a.png')
+  expect(await none.find({ type: 'Image' })).toBeUndefined()
+  await none.unmount()
+})
+
+test('a file that is gone leaves the reply alone', async ($, on) => {
+  engineRow(on)
+  on('fs.stat', () => {
+    throw new Error('ENOENT')
+  })
+  const ui = await $.ui.mount({
+    plugin: 'img',
+    surface: 'terminal',
+    component: 'AssistantMessage',
+    props: { text: '/nowhere/x.png', isFirstOfReply: true },
+  })
+
   expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
   await ui.unmount()
 })
