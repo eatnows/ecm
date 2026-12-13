@@ -74,7 +74,7 @@ test('a Read image result gets the picture under its row, the row kept', async (
   })
 
   expect((await ui.find({ type: 'Image' }))?.props.rows).toBe(20)
-  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  expect((await ui.findAll({ type: 'Text' })).some(t => t.text === 'engine')).toBe(true)
   await ui.unmount()
 })
 
@@ -129,7 +129,7 @@ test('a file that is gone leaves the reply alone', async ($, on) => {
   })
 
   expect(await ui.find({ type: 'Image' })).toBeUndefined()
-  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  expect((await ui.findAll({ type: 'Text' })).some(t => t.text === 'engine')).toBe(true)
   await ui.unmount()
 })
 
@@ -228,7 +228,7 @@ test('a press folds a Read picture to one line and unfolds it', async ($, on) =>
   await ui.press({ key: 'fold:r:toolu_f' })
   expect((await ui.find({ type: 'Button' }))?.props.label).toBe('▸ image 800x400 — expand')
   expect(await ui.find({ type: 'Image' })).toBeUndefined()
-  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine') // the row stays
+  expect((await ui.findAll({ type: 'Text' })).some(t => t.text === 'engine')).toBe(true) // the row stays
 
   await ui.press({ key: 'fold:r:toolu_f' })
   expect(await ui.find({ type: 'Image' })).toBeDefined()
@@ -307,9 +307,9 @@ const rowTexts = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
     findAll: (q: { type: string }) => Promise<{ text?: string }[]>
     unmount: () => Promise<void>
   }
-  // The quote line and a bubble's frame and bar (box-drawing and block characters only) are decoration,
+  // The quote line and a bubble's frame and bar (block and line characters only) are decoration,
   // not one of the row's texts; a text of blanks (a label's indent) is still one.
-  const isDecoration = (text?: string) => /^[ \n]*[─│┃┌┐└┘┎┒┖┚█▄▀][ ─│┃┌┐└┘┎┒┖┚█▄▀\n]*$/.test(text ?? '')
+  const isDecoration = (text?: string) => /^[ \n]*[▊▎█┃▄▀┎┖┒┚─│┌┐└┘][ \n▊▎█┃▄▀┎┖┒┚─│┌┐└┘]*$/.test(text ?? '')
   const found = (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(text => !isDecoration(text))
   await ui.unmount()
 
@@ -351,6 +351,10 @@ test('labels are off until asked, then tell your text from Claude\'s', async ($,
   expect(await rowTexts($, { ...REPLY, props: { text: 's', isFirstOfReply: true, isSummary: true } })).toEqual(['engine'])
 
   // Only what the person typed: a notification or another session is not labelled.
+  // No label on a block with no text, nor on a slash command.
+  expect(await rowTexts($, { ...REPLY, props: { text: '  ', isFirstOfReply: true } })).toEqual(['engine'])
+  expect(await rowTexts($, { ...USER, props: { ...USER.props, text: '' } })).toEqual(['engine'])
+  expect(await rowTexts($, { ...USER, props: { ...USER.props, text: '/ecm labels on' } })).toEqual(['engine'])
   for (const origin of [{ kind: 'task-notification' }, { kind: 'peer' }, { kind: 'scheduled-trigger' }] as const) {
     expect(await rowTexts($, { ...USER, props: { ...USER.props, origin } })).toEqual(['engine'])
   }
@@ -423,9 +427,12 @@ test('the band\'s fold and hide buttons take a hotkey; the rows in the transcrip
   await row.unmount()
 })
 
-// What a row draws as a bubble: the colour of its rectangle's lines, the bold bar that stands for the edge
-// it has no line on (the character and its colour), which corner it has on the far side, the padding
-// that leaves the bar and the line room, which side the bubble sits on, and the spacer that sets its width.
+// What a row draws as a bubble: the colour of its thin lines, the bold bar (the character, its colour, whether
+// it is inverted: the right-hand bar is a left block with its colours swapped), the bar's two end cells, the
+// corners that close the far side, the padding, which side the bubble sits on, and the spacer that sets its
+// width. `absolute` counts absolute pieces and `engineUnder` the props of the Boxes above the engine's row:
+// there are no absolute pieces (the terminal misplaces them in a row that is partly scrolled off) and no Box
+// above the row has `overflow` or a numeric `width` (the engine refuses a row under one).
 const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row: unknown) => {
   const ui = (await $.ui.mount(row as never)) as {
     findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown>; text?: string }[]>
@@ -434,28 +441,19 @@ const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
   const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
   const texts = await ui.findAll({ type: 'Text' })
   await ui.unmount()
-  const frame = boxes.find(b => b.paddingY === 1)
-  const bar = texts.find(t => t.text?.startsWith('█'))
-  // The bar's two ends: half blocks that stop at the middle of the top and bottom rows, where the thin
-  // lines run, and that the lines leave level with their flat edge (no gap, no overshoot).
-  const barCorners = texts.map(t => t.text).filter(text => text !== undefined && '▄▀'.includes(text)).sort()
-  const absolute = boxes.filter(b => b.position === 'absolute')
+  const line = texts.find(t => t.text?.startsWith('─'))
+  const bar = texts.find(t => t.text?.startsWith('▊') || t.text?.startsWith('▎'))
+  const content = boxes.find(b => b.paddingX === 1 && b.flexGrow === 1)
 
   return {
-    color: texts.find(t => t.text?.startsWith('─'))?.props.color,
-    bar: bar === undefined ? undefined : { char: bar.text?.[0], color: bar.props.color },
-    barCorners,
-    // Two pieces fill rows 1 to h-2 (the bar and the far side's line); none runs the full height, which
-    // would stick out half a row past the lines. The bar's ends are its two half blocks (above), one cell each,
-    // at the top and bottom row, so for a one-line message (three rows) the bar is ▄, █, ▀.
-    fullHeight: absolute.filter(b => b.top === 0 && b.bottom === 0).length,
-    inner: absolute.filter(b => b.top === 1 && b.bottom === 1 && b.width === 1).length,
-    // The plain corners are on the side that has a line (the bar's side has none).
-    corners: texts.some(t => t.text === '┐') ? 'right' : texts.some(t => t.text === '┌') ? 'left' : undefined,
-    padLeft: frame?.paddingLeft ?? frame?.paddingX,
-    padRight: frame?.paddingRight ?? frame?.paddingX,
+    color: line?.props.color,
+    bar: bar === undefined ? undefined : { char: bar.text?.[0], color: bar.props.color, inverse: bar.props.inverse },
+    caps: texts.map(t => t.text).filter(text => text === '▄' || text === '▀').sort(),
+    corners: texts.map(t => t.text).filter(text => text === '┐' || text === '┘' || text === '┌' || text === '└').sort(),
+    absolute: boxes.filter(b => b.position === 'absolute').length,
+    padding: content?.paddingX,
     side: boxes.find(b => b.justifyContent !== undefined)?.justifyContent,
-    spacer: boxes.find(b => b.flexShrink === 0)?.width,
+    spacer: boxes.find(b => b.flexShrink === 0 && b.flexDirection === undefined)?.width,
   }
 }
 
@@ -493,32 +491,47 @@ test('bubbles: on by default; yours on the right, Claude\'s on the left', async 
   expect((await run('bubbles on')).text).toBe('bubbles on')
   expect(stored).toBe(true)
 
-  // Yours: a thin grey rectangle with NO thin line on its right: the bold grey bar █ (a full cell thick,
-  // the same bar as Claude's) stands there, capped by half blocks that meet the thin top and bottom lines. Thin lines and
-  // corners (┌ └) on the other three sides. Pushed right,
-  // a 30% spacer on its left, two cells of padding each side.
+  // Yours: a thin grey rectangle with NO thin line on its right: the bold grey bar stands there. Its body is
+  // 75% of a cell: the right 6/8 of it, which no character is, so it is the left 2/8 block `▎` with its colours
+  // swapped (`inverse`). It is capped by half blocks that meet the thin top and bottom lines, whose far corners
+  // are ┌ and └. No border and no `absolute` piece: three rows in normal flow. Pushed right; one blank cell of
+  // padding each side of the text. A spacer on its left sets the width: 'hello' is 5 cells + the mark (2) + the
+  // chrome (4) + a cell the engine's row keeps free at its end = 12, and a cell on the right stays free, so
+  // 100 - 1 - 12 = 87.
   expect(await bubbleOf($, user())).toEqual({
-    color: '#8A8A8A', bar: { char: '█', color: '#8A8A8A' }, barCorners: ['▀', '▄'], fullHeight: 0, inner: 2, corners: 'left',
-    padLeft: 2, padRight: 2, side: 'flex-end', spacer: '30%',
+    color: '#8A8A8A', bar: { char: '▎', color: '#8A8A8A', inverse: true }, caps: ['▀', '▄'], corners: ['┌', '└'],
+    absolute: 0, padding: 1, side: 'flex-end', spacer: 87,
   })
 
-  // Claude's: orange, NO thin line on its left: the bold orange bar █ stands there, with half-block caps. Lines and corners (┐ ┘) on
-  // the other three sides. Pushed left; the spacer on its right sets the width. 'hi' is 2 cells + the mark (2)
-  // + padding (4) = 8, so 100 - 8 = 92 are left over.
+  // Claude's: orange, NO thin line on its left: the bold orange bar (the left 6/8 block `▊`) stands there, with
+  // half-block caps. Pushed left; the spacer on its right sets the width. 'hi' is 2 cells + the mark (2)
+  // + the chrome (4) = 8, so 100 - 8 = 92 are left over.
   expect(await bubbleOf($, reply('hi'))).toEqual({
-    color: '#D97757', bar: { char: '█', color: '#D97757' }, barCorners: ['▀', '▄'], fullHeight: 0, inner: 2, corners: 'right',
-    padLeft: 2, padRight: 2, side: 'flex-start', spacer: 92,
+    color: '#D97757', bar: { char: '▊', color: '#D97757', inverse: false }, caps: ['▀', '▄'], corners: ['┐', '┘'],
+    absolute: 0, padding: 1, side: 'flex-start', spacer: 92,
   })
   // Hangul is two cells a character: 4 + 6 = 10, so 90.
   expect((await bubbleOf($, reply('안녕'))).spacer).toBe(90)
-  // The longest line counts, and a long text stops at 80% of the width: 20 left over.
+  // The longest line counts, and a long text fills the width the terminal gives, less a cell of margin:
+  // 99 of 100, so the spacer is the one cell left.
   expect((await bubbleOf($, reply('short\n' + 'x'.repeat(30)))).spacer).toBe(100 - 36)
-  expect((await bubbleOf($, reply('x'.repeat(500)))).spacer).toBe(20)
+  expect((await bubbleOf($, reply('x'.repeat(500)))).spacer).toBe(1)
+  expect((await bubbleOf($, reply('x'.repeat(500), 60))).spacer).toBe(1)
 
-  // Too narrow, a summary, or a notification / other session / trigger: no bubble.
+  // Too narrow, a summary, or a notification / other session / trigger: no bubble. Neither is a block with no
+  // text, nor a slash command (`/plugin install`, `/ecm`), which the engine draws as its own row: no frame, bar
+  // or icon on those.
   expect((await bubbleOf($, user(30))).color).toBeUndefined()
   expect((await bubbleOf($, reply('hi', 30))).color).toBeUndefined()
   expect((await bubbleOf($, { ...reply('hi'), props: { text: 's', isFirstOfReply: true, isSummary: true } })).color).toBeUndefined()
+  for (const text of ['', '   ', '\n\n']) {
+    expect((await bubbleOf($, reply(text))).color).toBeUndefined()
+    expect((await bubbleOf($, { ...user(), props: { ...USER.props, text } })).color).toBeUndefined()
+  }
+  for (const text of ['/ecm', '/ecm bubbles off', '  /plugin install x']) {
+    expect((await bubbleOf($, { ...user(), props: { ...USER.props, text } })).color).toBeUndefined()
+  }
+  expect((await bubbleOf($, { ...user(), props: { ...USER.props, text: 'a / b' } })).color).toBe('#8A8A8A')
   for (const origin of [{ kind: 'task-notification' }, { kind: 'peer' }, { kind: 'scheduled-trigger' }] as const) {
     expect((await bubbleOf($, { ...user(), props: { ...USER.props, origin } })).color).toBeUndefined()
   }
@@ -567,7 +580,7 @@ test('one design language: Claude is orange and yours is grey, in the labels, th
   await runEcm($, 'labels on')
   const claude = await colorsOf(replyRow('hi'))
   expect(claude.find(([text]) => text === 'claude ')?.[1]).toBe('#D97757')
-  expect(claude.find(([text]) => text?.startsWith('█'))?.[1]).toBe('#D97757') // the quote line
+  expect(claude.find(([text]) => text?.startsWith('▊'))?.[1]).toBe('#D97757') // the quote line
   expect((await colorsOf(user)).find(([text]) => text === 'you    ')?.[1]).toBe('#8A8A8A')
 
   // Bubbles on: Claude's bubble is orange with the bar █; yours is grey with the same bar, the same grey.
@@ -575,8 +588,8 @@ test('one design language: Claude is orange and yours is grey, in the labels, th
   await runEcm($, 'bubbles on')
   const mine = await bubbleOf($, user)
   const hers = await bubbleOf($, { ...replyRow('hi'), viewport: { columns: 100, rows: 40 } })
-  expect([hers.color, hers.bar]).toEqual(['#D97757', { char: '█', color: '#D97757' }])
-  expect([mine.color, mine.bar]).toEqual(['#8A8A8A', { char: '█', color: '#8A8A8A' }])
+  expect([hers.color, hers.bar]).toEqual(['#D97757', { char: '▊', color: '#D97757', inverse: false }])
+  expect([mine.color, mine.bar]).toEqual(['#8A8A8A', { char: '▎', color: '#8A8A8A', inverse: true }])
 })
 
 // ---- copy -----------------------------------------------------------------
@@ -647,16 +660,21 @@ const runEcm = ($: { command: { run: (a: never) => Promise<{ text?: string }> } 
 const iconOf = async (ui: Mounted, key: string) => {
   const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
   const button = (await ui.findAll({ type: 'Button' })).find(b => b.props.key === key)
+  // The icon's own Box is the one with a display; the row it sits in is one cell tall and is the same
+  // whether or not the icon shows.
+  const icon = boxes.find(b => b.display !== undefined)
+  const row = boxes.find(b => b.height === 1 && b.justifyContent !== undefined)
 
   return {
     hasButton: button !== undefined,
     label: button?.props.label,
-    // The icon's own Box is the one that is absolute (messages, code) or has a display.
-    display: boxes.find(b => b.display !== undefined)?.display,
-    hover: boxes.find(b => b.display !== undefined)?.hover,
-    place: boxes.find(b => b.position === 'absolute' && b.display !== undefined),
-    // The reserved one-row Box the icon sits in: there while icons are on, even before the pointer comes.
-    hasRow: boxes.some(b => b.height === 1),
+    display: icon?.display,
+    marginLeft: icon?.marginLeft,
+    marginRight: icon?.marginRight,
+    align: row?.justifyContent,
+    hasRow: row !== undefined,
+    // No absolute piece anywhere: the terminal misplaces one in a row that is partly scrolled off.
+    absolute: boxes.filter(b => b.position === 'absolute').length,
   }
 }
 
@@ -697,7 +715,7 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
   const userRow = { ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } }
 
-  // Default `hover`: a display:none Box that the terminal reveals on the pointer; absolute, so no row moves.
+  // Default `hover`: a display:none Box that the terminal reveals on the pointer, in a row that is reserved, so no row moves.
   let ui = await mount(replyRow('hi'))
   let icon = await iconOf(ui, 'copy:m1')
   expect(icon.hasButton).toBe(true)
@@ -705,11 +723,11 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   // the terminal inverts under the pointer is five cells and what spills to the right lands on it.
   expect(icon.label).toBe(' ⧉   ')
   expect(icon.display).toBe('none')
-  expect(icon.place?.position).toBe('absolute')
-  // Below the message, on a row of its own: the bottom of the box, two cells in from the left. Nothing covered.
-  expect(icon.place?.bottom).toBe(0)
-  expect(icon.place?.left).toBe(2)
-  expect(icon.place?.top).toBeUndefined()
+  // Below the message, on a row of its own, two cells in from the left. Nothing covered. It is an ordinary
+  // child of that row, not an absolute piece, which the terminal misplaces when the row is partly scrolled off.
+  expect(icon.align).toBe('flex-start')
+  expect(icon.marginLeft).toBe(2)
+  expect(icon.absolute).toBe(0)
   expect(icon.hasRow).toBe(true) // the row is reserved, so showing the icon moves nothing
   await ui.unmount()
 
@@ -774,19 +792,19 @@ test('with a bubble the icon sits under its corner; saved settings are restored'
   let ui = await mount(replyRow('x'.repeat(40)))
   const reply = await iconOf(ui, 'copy:m1')
   expect(reply.display).toBe('flex')
-  expect(reply.place?.bottom).toBe(0)
-  expect(reply.place?.left).toBe(2)
+  expect(reply.align).toBe('flex-start')
+  expect(reply.marginLeft).toBe(2)
   await ui.unmount()
   ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })
   const mine = await iconOf(ui, 'copy:u1')
-  expect(mine.place?.bottom).toBe(0)
-  expect(mine.place?.right).toBe(2)
-  expect(mine.place?.left).toBeUndefined()
+  expect(mine.align).toBe('flex-end')
+  expect(mine.marginRight).toBe(2)
+  expect(mine.marginLeft).toBeUndefined()
   await ui.unmount()
 
   // Too narrow for a bubble: yours is a plain row again, so its icon is under its start.
   ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 30, rows: 40 } })
-  expect((await iconOf(ui, 'copy:u1')).place?.left).toBe(2)
+  expect((await iconOf(ui, 'copy:u1')).align).toBe('flex-start')
   await ui.unmount()
 })
 
@@ -801,7 +819,7 @@ test('a code block has its own copy icon', async ($, on) => {
   expect(icon.label).toBe(' ⧉   ')
   expect(icon.display).toBe('none')
   // Under the block, on its own reserved row: it never covers the code or a bubble's border.
-  expect(icon.place?.bottom).toBe(0)
+  expect(icon.align).toBe('flex-start')
   expect(icon.hasRow).toBe(true)
   await ui.press({ key: 'copycode:cb1' })
   expect(w.copied).toEqual(['const a = 1\nconst b = 2']) // the body alone
@@ -991,16 +1009,19 @@ const quoteOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row
   const texts = await ui.findAll({ type: 'Text' })
   const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
   await ui.unmount()
-  // The quote line is the bar of a row that is not a bubble (a bubble's frame has vertical padding).
-  const bar = texts.find(t => t.text?.startsWith('█'))
-  const isBubble = boxes.some(b => b.paddingY === 1)
+  // The quote line is the bar of a row that is not a bubble (a bubble has thin lines too).
+  const bar = texts.find(t => t.text?.startsWith('▊'))
+  const isBubble = texts.some(t => t.text?.startsWith('─'))
+  const column = boxes.find(b => b.flexDirection === 'column' && b.width === 1)
 
   return {
     hasLine: bar !== undefined && !isBubble,
     color: bar?.props.color,
     rows: bar?.text?.split('\n').filter(Boolean).length,
-    place: boxes.find(b => b.position === 'absolute' && b.width === 1),
-    indent: boxes.find(b => b.paddingLeft !== undefined)?.paddingLeft,
+    // A column in normal flow, started one row down (to skip the engine's blank row), not an absolute piece.
+    startsAt: column?.marginTop,
+    absolute: boxes.filter(b => b.position === 'absolute').length,
+    gap: boxes.find(b => b.paddingLeft === 1 && b.flexGrow === 1)?.paddingLeft,
   }
 }
 
@@ -1012,14 +1033,17 @@ test('the quote line: on by default, a bold orange column down the left of Claud
   const line = await quoteOf($, replyRow('a long\nreply\nwith lines'))
   expect(line.hasLine).toBe(true)
   expect(line.color).toBe('#D97757') // Claude's signature orange, the colour of Claude's bubble too
-  expect(line.indent).toBe(2) // the text sits two cells right of the line: one for it, one blank
-  // One piece, stretched by top and bottom to the reply's whole height; it starts one row down
-  // to skip the blank row the engine draws above a message. Nothing about its height is guessed.
-  expect(line.place).toMatchObject({ position: 'absolute', left: 0, top: 1, bottom: 0, width: 1, overflow: 'hidden' })
+  expect(line.gap).toBe(1) // the text sits two cells right of the line's start: the line, then one blank
+  // A column in normal flow beside the reply, so it is as tall as the whole reply, and follows it when it
+  // is partly scrolled off; it starts one row down to skip the blank row the engine draws above a message.
+  // Nothing about its height is guessed, and no piece is absolute.
+  expect(line.startsAt).toBe(1)
+  expect(line.absolute).toBe(0)
   expect(line.rows).toBe(400) // more rows than any reply, cut to the reply's height by overflow
 
   // A summary, and what you typed, are not quoted.
   expect((await quoteOf($, replyRow('s', { isSummary: true }))).hasLine).toBe(false)
+  expect((await quoteOf($, replyRow('  \n'))).hasLine).toBe(false) // a block with no text is not a reply
   expect((await quoteOf($, { ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })).hasLine).toBe(false)
 })
 
@@ -1052,7 +1076,7 @@ test('the quote line: a saved off is restored; bubbles take its place; labels si
   // Bubbles on: no line down the reply; Claude's bubble has the same bar as its left edge instead.
   await runEcm($, 'bubbles on')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
-  expect((await bubbleOf($, replyRow('hi'))).bar).toEqual({ char: '█', color: '#D97757' }) // the bubble's left edge instead
+  expect((await bubbleOf($, replyRow('hi'))).bar).toEqual({ char: '▊', color: '#D97757', inverse: false }) // the bubble's left edge instead
   await runEcm($, 'bubbles off')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
 
@@ -1120,4 +1144,36 @@ test('with bubbles on (the default) a terminal too narrow for a bubble gets the 
   expect(await rowTexts($, replyRow('hi'))).toEqual(['engine']) // wide: the bubble says who spoke
   expect(await rowTexts($, narrow)).toEqual(['claude ', 'engine'])
   expect(await rowTexts($, { ...USER, viewport: { columns: 30, rows: 40 } })).toEqual(['you    ', 'engine'])
+})
+
+// A bubble that is only partly on screen (a long answer scrolled past the top or bottom of the transcript)
+// must stay whole where it shows. The terminal misplaces an `absolute` piece when its parent is partly off
+// screen (the old frame drew its top edge at the top of the screen and ran its bars past the bottom edge, over
+// the next rows), so every part here is an ordinary flow child that takes the row's size from its neighbours.
+test('a bubble follows its row: three flow rows, bars and lines sized by their neighbours', async ($, on) => {
+  engineRow(on)
+  copyWorld(on, { bubbles: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  for (const row of [replyRow('a\nb\nc\nd'), { ...USER, viewport: { columns: 100, rows: 40 } }]) {
+    const ui = (await $.ui.mount(row as never)) as unknown as Mounted
+    const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+    const texts = (await ui.findAll({ type: 'Text' })) as unknown as { text?: string }[]
+    await ui.unmount()
+
+    expect(boxes.filter(b => b.position === 'absolute')).toEqual([]) // nothing placed by row number or offset
+    // The thin top and bottom lines: width 0 and flexGrow, so they are as long as the row is wide, and
+    // clipped (500 are drawn; `overflow` cuts what is not room for).
+    const lines = boxes.filter(b => b.width === 0)
+    expect(lines.length).toBe(2)
+    for (const line of lines) expect(line).toMatchObject({ flexGrow: 1, height: 1, overflow: 'hidden' })
+    // The bar and the thin far side: a 1-high Box that grows (flexGrow), clipped to the height the row gives.
+    const columns = boxes.filter(b => b.width === 1 && b.flexShrink === 0)
+    expect(columns.length).toBe(2)
+    expect(boxes.filter(b => b.height === 1 && b.flexGrow === 1 && b.overflow === 'hidden' && b.width !== 0).length).toBe(2)
+    // 400 rows of each, far more than a reply has; none is a count that came from the text.
+    expect(texts.filter(t => t.text?.includes('\n')).map(t => t.text?.split('\n').filter(Boolean).length)).toEqual([400, 400])
+    // The two thin top and bottom lines are drawn in full.
+    expect(texts.filter(t => t.text?.startsWith('─')).map(t => t.text?.length)).toEqual([500, 500])
+  }
 })

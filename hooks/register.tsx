@@ -57,7 +57,6 @@ const CELL_W = 8
 const CELL_H = 16
 // Fallback sizes (longest side) when a converted PNG is still over MAX_BYTES.
 const SIZES = [1600, 1000, 600]
-// An absolute or ~ path to a picture; not the tail of a URL.
 // Equal width, so the engine's own `❯` and `⏺` marks line up under each other.
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
@@ -65,26 +64,38 @@ const MIN_BUBBLE_COLUMNS = 40
 // One design language for what is Claude's and what is yours. Claude is Claude's signature
 // orange; you are a neutral mid grey (both read on a dark and a light terminal). Claude's text
 // is marked by a bold bar: the quote line down a reply when there is no bubble (bubbles off, or
-// the terminal too narrow for one), the left edge of
-// Claude's bubble when they are on; your bubble has the same bar as its right edge. The labels,
-// the quote line and both bubbles use these two colours and this one bar.
+// the terminal too narrow for one), the left edge of Claude's bubble when there is one; your
+// bubble has the same bar as its right edge. The labels, the quote line and both bubbles use
+// these two colours and this one bar.
 const CLAUDE_COLOR = '#D97757'
 const USER_COLOR = '#8A8A8A'
-// How thick the bar is: 2 is a full cell, 1 a heavy line, about a tenth of a cell. A line is as
-// heavy as a box-drawing line gets, so a thicker bar has to be a block. Both are drawn by the
-// terminal itself, so no font is involved, and both join the rectangle's thin lines without a gap
-// and end on the rows of the top and bottom lines (see `frameOf`).
-const BAR_THICKNESS: 1 | 2 = 2
-const BAR =
-  BAR_THICKNESS === 2
-    ? // A full block, capped by a half block so it ends at the middle of the top and bottom rows.
-      // The top corner is the lower half (its top edge is the middle of the row, level with the
-      // line that leaves it) and the bottom corner the upper half.
-      { body: '█', top: '▄', bottom: '▀' }
-    : // A heavy vertical line; its corners (┎ ┖ on the left, ┒ ┚ on the right) carry the thin line.
-      { body: '┃', top: '', bottom: '' }
-const BAR_CHAR = BAR.body
+// How thick the bar is, as a share of a cell: `three-quarter` (a left 6/8 block, 75%, the default),
+// `full` (a whole cell) or `line` (a heavy line, about a tenth). All are drawn by the terminal
+// itself, so no font is involved. Its two ends are half blocks (▄ on the top row, ▀ on the bottom
+// row) that fill the cell's width and stop at the middle of the row, where the thin lines run, so
+// the bar meets the lines with no gap and ends with the rectangle (a `line` bar has corner
+// characters that carry the line instead). The right-hand bar of your bubble needs the right 6/8
+// of a cell, which no character is; the left 2/8 block, `▎`, printed with its colours swapped
+// (`inverse`), fills exactly that: its shape takes the background and the rest of the cell takes
+// the colour.
+type BarStyle = 'three-quarter' | 'full' | 'line'
+const BAR_STYLE: BarStyle = 'three-quarter'
+const BARS = {
+  'three-quarter': {
+    left: { body: '▊', top: '▄', bottom: '▀', inverse: false },
+    right: { body: '▎', top: '▄', bottom: '▀', inverse: true },
+  },
+  full: {
+    left: { body: '█', top: '▄', bottom: '▀', inverse: false },
+    right: { body: '█', top: '▄', bottom: '▀', inverse: false },
+  },
+  line: {
+    left: { body: '┃', top: '┎', bottom: '┖', inverse: false },
+    right: { body: '┃', top: '┒', bottom: '┚', inverse: false },
+  },
+}[BAR_STYLE]
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
+// An absolute or ~ path to a picture; not the tail of a URL.
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
 type Pic = { png: string; width: number; height: number }
@@ -409,50 +420,100 @@ const cells = (text: string) => {
   return n
 }
 
-// A bubble's width for a text: its longest line, the row's own mark (`⏺ `) and the padding
-// (two each side: the bar or the line, and a blank), but never past `cap`. The engine's reply row asks for
-// the whole width, so unlike the person's row it does not shrink to its text.
-const bubbleWidth = (text: string, cap: number) =>
-  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 4)
+// A bubble's width for a text: its longest line, the row's own mark (`⏺ `) and the chrome (the bar
+// and a blank on one side, a blank and a line on the other: four), but never past `cap`, which is
+// the whole width the terminal gives, less one cell of margin: a long text fills the screen. The
+// engine's reply row asks for the whole width, so unlike the person's row it does not shrink to
+// its text, and the width is set by a spacer beside the bubble. `extra` is for what a row keeps
+// free beyond that (the row for what you typed keeps a cell at its end: without it, the last word wraps).
+const bubbleWidth = (text: string, cap: number, extra = 0) =>
+  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 4 + extra)
 
-type Place = { top?: number; bottom?: number; left?: number; right?: number; width?: number; height?: number }
+// Is there text a person reads? A block with none (blank, or whitespace) is not a message and gets
+// no bubble, bar, label or icon; the engine's row stays as it is.
+const hasText = (text: string) => text.trim() !== ''
 
-// A bubble's plain rectangle, drawn from `absolute` pieces laid over a borderless Box (the Box has
-// no border of its own to leave out one side). One side has no thin line: the bold bar stands
-// there, so no line doubles it. The other three sides are thin lines with square corners. Only
-// box-drawing and block characters, which the terminal draws itself, so no font is involved.
-//    ▄──────┐        ┌──────▄          ┎──────┐        ┌──────┒
-//    █ text │        │ text █          ┃ text │        │ text ┃
-//    ▀──────┘        └──────▀          ┖──────┘        └──────┚
-//       BAR_THICKNESS 2                       BAR_THICKNESS 1
-// A thin line runs through the middle of its row. The bar has to meet it with no gap and end where
-// it runs, not half a row past it. A full block fills its cell edge to edge, so the line starts
-// right at its edge; a half block (▌) fills only half a cell and left half a cell of gap. The end
-// cells are the lower half block on the top row and the upper half block on the bottom row: each
-// stops at the middle of the row, and the line leaves the block level with its flat edge. (With
-// a heavy line the same is done by corner characters that carry the thin line.)
-const frameOf = ({ Box, Text }: Elements, color: string, barOnLeft: boolean) => {
-  const piece = (place: Place, text: string, hidden = false) => (
-    <Box position="absolute" {...place} {...(hidden ? { overflow: 'hidden' as const } : {})}>
-      <Text color={color}>{text}</Text>
+// Is this user row something the person typed to Claude? A prompt, with words in it, that is not a
+// slash command (`/plugin install`, `/ecm`: a command to the app, drawn by the engine as its own
+// row with its output beneath), and not a notification, another session's message or a trigger.
+const isTyped = (origin: string, text: string) => origin === 'composer' && hasText(text) && !text.trimStart().startsWith('/')
+
+// A column one cell wide for the bold bar, in normal flow (no `absolute` piece, which the terminal
+// misplaces when a row is only partly on screen: it draws the piece against the visible part, so a
+// scrolled bubble got edges at the top of the screen and bars running past its end). The column
+// stretches to the height of the row beside it; its middle is a clipped run of the bar character
+// (the `height` of 1 and `flexGrow` make it as tall as the room left, and `overflow` cuts the
+// rest), so no height is ever guessed. `caps` adds the end cells, for a bubble. `marginTop` starts
+// it lower, to skip the blank row the engine draws above a message.
+const barColumn = (
+  { Box, Text }: Elements,
+  color: string,
+  side: 'left' | 'right',
+  caps: boolean,
+  marginTop = 0,
+) => {
+  const bar = BARS[side]
+
+  return (
+    <Box flexDirection="column" width={1} flexShrink={0} {...(marginTop > 0 ? { marginTop } : {})}>
+      {caps ? <Text color={color}>{bar.top}</Text> : null}
+      <Box height={1} flexGrow={1} overflow="hidden">
+        <Text color={color} inverse={bar.inverse}>{`${bar.body}\n`.repeat(400)}</Text>
+      </Box>
+      {caps ? <Text color={color}>{bar.bottom}</Text> : null}
     </Box>
   )
-  const far = barOnLeft ? { right: 0 } : { left: 0 }
-  const barSide = barOnLeft ? { left: 0 } : { right: 0 }
-  // Corners of the bar: the half blocks of the block bar, or the heavy line's own corners.
-  const top = BAR.top || (barOnLeft ? '┎' : '┒')
-  const bottom = BAR.bottom || (barOnLeft ? '┖' : '┚')
+}
 
-  return [
-    piece({ ...barSide, top: 1, bottom: 1, width: 1 }, `${BAR_CHAR}\n`.repeat(400), true),
-    piece({ ...barSide, top: 0 }, top),
-    piece({ ...barSide, bottom: 0 }, bottom),
-    piece({ top: 0, left: 1, right: 1, height: 1 }, '─'.repeat(500), true),
-    piece({ bottom: 0, left: 1, right: 1, height: 1 }, '─'.repeat(500), true),
-    piece({ ...far, top: 1, bottom: 1, width: 1 }, '│\n'.repeat(400), true),
-    piece({ ...far, top: 0 }, barOnLeft ? '┐' : '┌'),
-    piece({ ...far, bottom: 0 }, barOnLeft ? '┘' : '└'),
-  ]
+// A bubble's plain rectangle, built in normal flow around the engine's row: a top line, the row
+// between a bar and a thin line, a bottom line. The bar is on `side`; the other side has the thin
+// line, and the bar side has no thin line at all. Three rows in a column, no `absolute` piece and
+// no border, so the terminal cuts it correctly when it is partly scrolled off, and no ancestor of
+// the engine's row has `overflow` or a number for a `width` (the engine refuses those). The thin
+// lines are clipped runs (`width: 0` and `flexGrow` make them as long as the row is wide, and
+// `overflow` cuts the rest of the 500), so no width is guessed either.
+//    ▄──────┐        ┌──────▄
+//    ▊ text │        │ text ▎        (▎ is drawn inverse: the bar is its right 6/8)
+//    ▀──────┘        └──────▀
+const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', content: unknown) => {
+  const { Box, Text } = ui
+  const bar = BARS[side]
+  const corner = (up: boolean) => (side === 'left' ? (up ? '┐' : '┘') : up ? '┌' : '└')
+  const edge = (up: boolean) => {
+    const cap = <Text color={color}>{up ? bar.top : bar.bottom}</Text>
+    const turn = <Text color={color}>{corner(up)}</Text>
+
+    return (
+      <Box>
+        {side === 'left' ? cap : turn}
+        <Box width={0} flexGrow={1} height={1} overflow="hidden">
+          <Text color={color}>{'─'.repeat(500)}</Text>
+        </Box>
+        {side === 'left' ? turn : cap}
+      </Box>
+    )
+  }
+  const far = (
+    <Box flexDirection="column" width={1} flexShrink={0}>
+      <Box height={1} flexGrow={1} overflow="hidden">
+        <Text color={color}>{'│\n'.repeat(400)}</Text>
+      </Box>
+    </Box>
+  )
+
+  return (
+    <Box flexDirection="column" flexShrink={1}>
+      {edge(true)}
+      <Box>
+        {side === 'left' ? barColumn(ui, color, 'left', false) : far}
+        <Box flexGrow={1} flexShrink={1} paddingX={1}>
+          <Box marginTop={-1}>{content as never}</Box>
+        </Box>
+        {side === 'left' ? far : barColumn(ui, color, 'right', false)}
+      </Box>
+      {edge(false)}
+    </Box>
+  )
 }
 
 const copyMode = async ($: Call): Promise<CopyMode> => (await read($, copyIcons)) as CopyMode
@@ -744,18 +805,23 @@ export const register: Register = on => {
   // it moves no row. Registered before the labels and bubbles hooks so they sit
   // outside them.
   // The icon goes on a row of its own *below* what it copies, so it never covers a
-  // border or text. That row is reserved (an empty one-row Box) whether or not the
-  // pointer is over it, so nothing moves when the icon appears; the icon alone is
-  // hidden until then. `left` / `right` are cells in from that side of the row.
+  // border or text. That row is reserved (a one-row Box) whether or not the pointer is
+  // over it, so nothing moves when the icon appears; the icon alone is hidden until then.
+  // It is an ordinary child of that row, not an `absolute` piece, which the terminal
+  // misplaces when the row is partly scrolled off. `align` is the side it sits on, two
+  // cells in.
   const iconRow = (
     { Box }: Elements,
     mode: CopyMode,
-    place: { left?: number; right?: number },
+    align: 'left' | 'right',
     button: unknown,
   ) => (
-    <Box>
-      <Box height={1} />
-      <Box position="absolute" bottom={0} {...place} display={mode === 'always' ? 'flex' : 'none'} {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}>
+    <Box height={1} justifyContent={align === 'right' ? 'flex-end' : 'flex-start'}>
+      <Box
+        {...(align === 'right' ? { marginRight: 2 } : { marginLeft: 2 })}
+        display={mode === 'always' ? 'flex' : 'none'}
+        {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}
+      >
         {button as never}
       </Box>
     </Box>
@@ -763,7 +829,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     const mode = await copyMode($)
-    if (e.props.origin.kind !== 'composer' || mode === 'off') return next(e)
+    if (e.props.origin.kind !== 'composer' || mode === 'off' || !hasText(e.props.text)) return next(e)
 
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
@@ -775,7 +841,7 @@ export const register: Register = on => {
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {iconRow(ui, mode, isBubble ? { right: 2 } : { left: 2 }, (
+        {iconRow(ui, mode, isBubble ? 'right' : 'left', (
           <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
         ))}
       </Box>
@@ -784,7 +850,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const mode = await copyMode($)
-    if (e.props.isSummary === true || mode === 'off') return next(e)
+    if (e.props.isSummary === true || mode === 'off' || !hasText(e.props.text)) return next(e)
 
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
@@ -794,7 +860,7 @@ export const register: Register = on => {
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {iconRow(ui, mode, { left: 2 }, (
+        {iconRow(ui, mode, 'left', (
           <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
         ))}
       </Box>
@@ -815,32 +881,32 @@ export const register: Register = on => {
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {iconRow(ui, mode, { left: 2 }, (
+        {iconRow(ui, mode, 'left', (
           <Button key={`copycode:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
         ))}
       </Box>
     )
   })
 
-  // Quote line: a bold yellow line down the left of Claude's reply, as a markdown quote
-  // (>) has. The engine's row (`next`) goes in unchanged, two cells to the right of the line.
-  // The line is one piece placed `absolute` with both `top` and `bottom`, so it is as tall as
-  // the whole reply whatever it holds (lists, code blocks, wrapped lines), and it starts one
-  // row down to skip the blank row the engine puts above every message. Registered after the
+  // Quote line: a bold line down the left of Claude's reply, as a markdown quote (>) has. The
+  // engine's row (`next`) goes in unchanged, one blank cell to the right of the line. The line is
+  // a column in normal flow beside the row, so it is as tall as the whole reply whatever it holds
+  // (lists, code blocks, wrapped lines) and follows it when it is partly scrolled off; it starts
+  // one row down to skip the blank row the engine puts above every message. Registered after the
   // copy hooks (so their icon row sits below the line, aligned with the text) and before the
   // labels hook (so the line is leftmost and the label follows it). With a bubble drawn there is no
-  // line here: Claude's bubble has the same bar as its heavier left edge instead.
+  // line here: Claude's bubble has the same bar as its left edge instead. A block with no text
+  // (blank, or a summary) is not a reply to mark.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !(await read($, quote)) || (await isBubbled($, e.viewport?.columns))) return next(e)
+    if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, quote)) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
-    const { Box, Text } = $.ui.resolve(e)
+    const ui = $.ui.resolve(e)
+    const { Box } = ui
 
     return (
-      <Box paddingLeft={2}>
-        {await next(e)}
-        <Box position="absolute" left={0} top={1} bottom={0} width={1} overflow="hidden">
-          <Text color={CLAUDE_COLOR}>{`${BAR_CHAR}\n`.repeat(400)}</Text>
-        </Box>
+      <Box>
+        {barColumn(ui, CLAUDE_COLOR, 'left', false, 1)}
+        <Box paddingLeft={1} flexGrow={1} flexShrink={1}>{await next(e)}</Box>
       </Box>
     )
   })
@@ -851,7 +917,7 @@ export const register: Register = on => {
   // ponytail: fixed colours and words; a userConfig option if anyone asks.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     // Only what the person typed: not a notification, another session or a trigger.
-    if (e.props.origin.kind !== 'composer' || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
+    if (!isTyped(e.props.origin.kind, e.props.text) || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
 
@@ -866,7 +932,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
+    if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
     // The first block of a reply carries the word; the rest are indented alike.
@@ -882,35 +948,37 @@ export const register: Register = on => {
     )
   })
 
-  // Bubbles: the person's own text on the right, Claude's on the left, each a plain
-  // rectangle with a bold bar for one edge and no line on that side: Claude's bar is on the
-  // left, orange, yours on the right, grey (the same bar). The rectangle is drawn by
-  // `frameOf` over a borderless Box, and the padding leaves the bar and the line room. The
-  // engine's blank row above a message is cancelled by a negative margin so the text sits on
-  // the first row inside. There is no maxWidth: a fixed spacer takes the far side's share and
-  // the bubble, which may shrink, takes the rest, so it is as wide as its content up to 70%
-  // (yours) or 80% (Claude's) of the width.
+  // Bubbles: the person's own text on the right, Claude's on the left, each a plain rectangle with
+  // a bold bar for one edge and no thin line on that side: Claude's bar is on the left, orange,
+  // yours on the right, grey (the same bar). The rectangle is `bubbleFrame`, built in normal flow
+  // around the engine's row; the engine's blank row above a message is cancelled by a negative
+  // margin there, so the text sits on the first row inside.
+  // Widths: both engine rows ask for the whole width, so a bubble's width is set by a spacer
+  // beside it (an engine node may not sit under a Box with a `width`): from its text, up to the
+  // whole width the terminal gives, less a cell of margin. A short text gives a small bubble, a
+  // long one fills the screen.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
-    if (e.props.origin.kind !== 'composer' || !(await read($, bubbles))) return next(e)
+    if (!isTyped(e.props.origin.kind, e.props.text) || !(await read($, bubbles))) return next(e)
     // Too narrow for a bubble to be anything but a column of wrapped words.
     if ((e.viewport?.columns ?? 100) < MIN_BUBBLE_COLUMNS) return next(e)
 
     const ui = $.ui.resolve(e)
     const { Box } = ui
+    // The engine's row for what you typed fills the width as well, so the spacer on the bubble's
+    // left takes what its text does not need; a cell on the right is kept free.
+    const columns = e.viewport?.columns ?? 100
+    const spacer = Math.max(columns - 1 - bubbleWidth(e.props.text, columns - 1, 1), 0)
 
     return (
-      <Box justifyContent="flex-end">
-        <Box width="30%" flexShrink={0} />
-        <Box paddingX={2} paddingY={1} flexShrink={1}>
-          <Box marginTop={-1}>{await next(e)}</Box>
-          {frameOf(ui, USER_COLOR, false) as never}
-        </Box>
+      <Box justifyContent="flex-end" paddingRight={1}>
+        <Box width={spacer} flexShrink={0} />
+        {bubbleFrame(ui, USER_COLOR, 'right', await next(e)) as never}
       </Box>
     )
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !(await read($, bubbles))) return next(e)
+    if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, bubbles))) return next(e)
 
     const ui = $.ui.resolve(e)
     const { Box } = ui
@@ -918,14 +986,11 @@ export const register: Register = on => {
     if (columns < MIN_BUBBLE_COLUMNS) return next(e)
     // An engine node may not sit under a Box that has a `width`, so the width is
     // set by a spacer beside the bubble: the bubble takes what the spacer leaves.
-    const spacer = Math.max(columns - bubbleWidth(e.props.text, Math.floor(columns * 0.8)), Math.ceil(columns * 0.2))
+    const spacer = Math.max(columns - bubbleWidth(e.props.text, columns - 1), 1)
 
     return (
       <Box justifyContent="flex-start">
-        <Box paddingX={2} paddingY={1} flexShrink={1}>
-          <Box marginTop={-1}>{await next(e)}</Box>
-          {frameOf(ui, CLAUDE_COLOR, true) as never}
-        </Box>
+        {bubbleFrame(ui, CLAUDE_COLOR, 'left', await next(e)) as never}
         <Box width={spacer} flexShrink={0} />
       </Box>
     )
