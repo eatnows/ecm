@@ -98,7 +98,8 @@ const pictureRows = (
     const label = `${isOpen ? '▾' : '▸'} ${name} ${pic.width}x${pic.height} — ${isOpen ? 'fold' : 'expand'}${hint}`
     const keys = hotkey === undefined ? {} : { hotkey }
     const copyKeys = copyHotkey === undefined ? {} : { hotkey: copyHotkey }
-    const copyLabel = `⧉ copy image${copyHotkey === undefined ? '' : ` [${copyHotkey}]`}`
+    // The icon alone: where it sits (by a message, a code block, a picture) says what it copies.
+    const copyLabel = '⧉'
     const copyButton = (
       <Button
         key={`copy-image:${key}`}
@@ -590,7 +591,7 @@ export const register: Register = on => {
     )
   })
 
-  // Copy icons: `⧉ copy` on a message, `⧉ copy code` on a code block. The raw text
+  // Copy icons: a lone `⧉` on a message, on a code block and by a picture. The raw text
   // (markdown as written, no wrapping, no border) goes on the clipboard. The icon
   // is a Box that is `display: none` until the pointer is over its keyed parent
   // (the terminal applies this itself, no hook runs), placed `absolute` so showing
@@ -621,7 +622,7 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {icon(ui, mode, { right: isBubble ? 2 : 0 }, (
-          <Button key={`copy:${e.requestId}`} label="⧉ copy" plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
+          <Button key={`copy:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
         ))}
       </Box>
     )
@@ -635,17 +636,17 @@ export const register: Register = on => {
     const { Box, Button } = ui
     const text = e.props.text
     const columns = e.viewport?.columns ?? 100
-    // With a bubble the icon sits on its top border, a little in from the right corner.
+    // With a bubble the icon sits on its top border, two cells in from the right corner.
     const place =
       (await read($, bubbles)) && columns >= MIN_BUBBLE_COLUMNS
-        ? { left: Math.max(2, bubbleWidth(text, Math.floor(columns * 0.8)) - 10) }
+        ? { left: Math.max(2, bubbleWidth(text, Math.floor(columns * 0.8)) - 4) }
         : { right: 0 }
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {icon(ui, mode, place, (
-          <Button key={`copy:${e.requestId}`} label="⧉ copy" plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
+          <Button key={`copy:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
         ))}
       </Box>
     )
@@ -665,7 +666,7 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {icon(ui, mode, { right: 0 }, (
-          <Button key={`copycode:${e.requestId}`} label="⧉ copy code" plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
+          <Button key={`copycode:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
         ))}
       </Box>
     )

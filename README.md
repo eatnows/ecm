@@ -129,13 +129,13 @@ own margin) is cancelled with a negative margin.
 ## Copy (`/ecm copy`)
 
 Copy a message, a code block or a picture without selecting anything. Move the pointer over it and a small
-dim `⧉` icon appears; press it.
+dim `⧉` icon appears; press it. The icon is a lone glyph: where it sits tells what it copies.
 
 | Over | Icon | Puts on the clipboard |
 | --- | --- | --- |
-| your message / Claude's reply | `⧉ copy` at its top-right (on the bubble's top border with bubbles on) | the raw text, markdown as written |
-| a code block of a reply | `⧉ copy code` at the right end of its first line | the code only: no fence lines, no language |
-| a picture | `⧉ copy image` beside its fold line | the picture, as an image (PNG) |
+| your message / Claude's reply | `⧉` at its top-right (on the bubble's top border with bubbles on) | the raw text, markdown as written |
+| a code block of a reply | `⧉` at the right end of its first line | the code only: no fence lines, no language |
+| a picture | `⧉` beside its fold line | the picture, as an image (PNG) |
 
 A toast says `copied …` or why it could not. Unlike dragging with the terminal's own selection, this copies the
 original text: no line breaks from wrapping, no bubble border, no `❯`/`⏺` marks.

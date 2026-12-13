@@ -680,12 +680,12 @@ test('with a bubble the message icon sits on its top border; saved settings are 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
 
-  // Claude's bubble is 40 + 6 = 46 wide: the icon sits 10 cells in from its right corner (36);
+  // Claude's bubble is 40 + 6 = 46 wide: the icon sits 4 cells in from its right corner (42);
   // yours is flush right, so 2 in. A bubble row also has the copy icon on, as 'always' was restored.
   let ui = await mount(replyRow('x'.repeat(40)))
   const reply = await iconOf(ui, 'copy:m1')
   expect(reply.display).toBe('flex')
-  expect(reply.place?.left).toBe(36)
+  expect(reply.place?.left).toBe(42)
   await ui.unmount()
   ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })
   expect((await iconOf(ui, 'copy:u1')).place?.right).toBe(2)
