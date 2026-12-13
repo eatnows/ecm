@@ -31,6 +31,9 @@ The desktop app shows the pictures in a conversation; the terminal does not. Thi
 as real pixels, right in the transcript, in terminals that can (Ghostty, kitty):
 
 - **Images Claude reads** (the `Read` tool on a png/jpg/gif/webp) appear under the result row.
+- **Pictures you attach to a prompt** (pasted, or a path dropped into the prompt box: the `[Image #1]` in your message) appear under
+  your message, with the same fold button and copy icon. They are read when you send the prompt, so they are not redrawn
+  after a reload or a resume (the row shows its `[Image #1]` text, as before).
 - **Picture paths in Claude's replies** (`/abs/chart.png`, `~/shot.jpg`) appear under that reply,
   when the file exists.
 - **`/ecm img <path>`** pins a picture above the prompt.

@@ -663,6 +663,37 @@ const imgCommand = async ($: Call, raw: string) => {
   return say(`img: ${altFor(path, pic)}`)
 }
 
+// Pictures you attached to a prompt (pasted, or a path dropped in the prompt box), by the text of the
+// message that carries them (`[Image #1] what is this?`). The engine hands over the bytes only inside the
+// `prompt.submit` that lists them, so they are read there and kept, as ready-to-draw PNGs. A message that
+// is submitted again with the same text replaces them.
+// ponytail: lost on a reload or a resume, when the row shows its `[Image #1]` text alone, as before.
+const attached = new Map<string, Pic[]>()
+const MAX_ATTACHED = 6
+
+// The whole of an attached item, base64: the engine answers 4 MiB at a time.
+const readAttached = async ($: Call, id: string) => {
+  let base64 = ''
+  let offset: number | undefined
+  for (let i = 0; i < 16; i++) {
+    const part = await $.prompt.media(offset === undefined ? { id } : { id, offset })
+    if (part.unreadable !== undefined || part.deny !== undefined || part.type !== 'image') return undefined
+    base64 += part.base64
+    if (part.next === undefined) return base64
+    offset = part.next
+  }
+
+  return undefined
+}
+
+// A short key for a message's text, so a picture's fold state is the same whatever id its row has.
+const textKey = (text: string) => {
+  let h = 0
+  for (const ch of text) h = (h * 31 + ch.codePointAt(0)!) >>> 0
+
+  return `${h.toString(36)}${text.length.toString(36)}`
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -844,6 +875,44 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {await next(e)}
         {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($), await iconLabel($))}
+      </Box>
+    )
+  })
+
+  // What you attached to your prompt (an image pasted or dropped in): kept at the submit, shown under your message.
+  on('prompt.submit', async ($, e, next) => {
+    const pics: Pic[] = []
+    for (const item of e.attachments ?? []) {
+      if (item.type !== 'image' || item.id === undefined || pics.length >= MAX_ATTACHED) continue
+      const base64 = await readAttached($, item.id).catch(() => undefined)
+      const pic = base64 === undefined ? null : await toPng($, { base64 }).catch(() => null)
+      if (pic !== null) pics.push(pic)
+    }
+    if (pics.length > 0) attached.set(e.text, pics)
+
+    return next(e)
+  }).catch(($, e, next) => next(e)) // a submit never waits on a picture that would not read
+
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    const pics = e.props.origin.kind === 'composer' ? attached.get(e.props.text) : undefined
+    if (pics === undefined) return next(e)
+
+    const ui = $.ui.resolve(e)
+    const { Box } = ui
+    const columns = e.viewport?.columns ?? 80
+    const rec = await read($, folded)
+    const items = pics.map((pic, i) => ({ key: `up:${textKey(e.props.text)}:${i}`, pic, path: undefined }))
+    // Under the message, on the side it sits: right when a bubble is drawn.
+    const isBubble = await isBubbled($, e.viewport?.columns)
+
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        <Box justifyContent={isBubble ? 'flex-end' : 'flex-start'} paddingRight={isBubble ? 1 : 0}>
+          <Box flexDirection="column">
+            {pictureRows($, ui, rec, items, columns - 6, MAX_ROWS, await copyMode($), await iconLabel($))}
+          </Box>
+        </Box>
       </Box>
     )
   })

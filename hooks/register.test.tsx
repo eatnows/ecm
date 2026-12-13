@@ -1237,3 +1237,20 @@ test('bubble widths: tables, fenced code, tabs, emoji and full-width letters', a
   expect(await spacerOf('ＡＢ')).toBe(100 - (4 + 6))
   expect(await spacerOf('✅⭐')).toBe(100 - (4 + 6))
 })
+
+// Pictures you attached to a prompt are read at `prompt.submit` (the engine hands the bytes over only there) and
+// drawn under your message. The harness cannot raise a submit with attachments, so the picture itself is checked
+// in a real session; what is checked here is that a plain submit changes nothing and a row with no attachment
+// stays the engine's row alone.
+test('a prompt with no attachment draws no picture under your message', async ($, on) => {
+  engineRow(on)
+  copyWorld(on, { bubbles: true })
+  on('prompt.submit', () => ({ text: 'hello' }) as never)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'hello' } as never).catch(() => undefined)
+
+  const ui = (await $.ui.mount({ ...USER, viewport: { columns: 100, rows: 40 } } as never)) as unknown as Mounted
+  expect(await ui.findAll({ type: 'Image' })).toEqual([])
+  expect((await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key).startsWith('fold:'))).toEqual([])
+  await ui.unmount()
+})
