@@ -9,7 +9,7 @@ import type { Shown } from '../types'
 // cut it off. So the label has room to spare (see `iconLabel`): spaces after the glyph take
 // whatever spills to the right, in the same inverted colour. The glyph can be changed with
 // /ecm copy glyph, for a terminal font that draws another one better.
-const DEFAULT_COPY_GLYPH = '⧉'
+const DEFAULT_COPY_GLYPH = '⿻'
 
 const shown = atom({ plugin: 'ecm', key: 'shown' } as const, null, {
   shape: 'shown-3',
@@ -111,6 +111,14 @@ const CARD_GLYPH = '◫'
 // The card icon is a small picture (a frame with a sun and two mountains, one grey, 32x32, 324 bytes) drawn in two cells by
 // one row. Where the terminal draws no pictures it shows the glyph above instead (the Image's alt). The Button holds the
 // Image (a card, in the Button docs), so pressing it works like pressing the copy icon beside it.
+// The copy icon, the pair of the card icon: two overlapping squares, the same grey, line and size (32x32, 332 bytes).
+const COPY_ICON_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgBAMAAACBVGfHAAAAHlBMVEWioqL///99fX2cnJybm5sAAACampqdnZ0AAAAAAABoIgS4AAAACHRSTlMWAQLfuAD0EFiIepIAAADVSURBVHjaXdKxCoMwEAbg2GJda6h7tWQvBO4FCp1j4HAVCrpaqPr6TS6nUX8Q5PPCn6gCDxHuyikRZLiTcSKbfdYJ9esoT8tQvgLoMkDddBmt6VK1QEqPIEKS57K6Q5LkDGNRu4cwUnUANPMAGVUTyOa9Vge4wVpNoKZ2mLl6AVyqaR8O/HnllWHEqa/9gGEYhssGsNIfDVtQZ9e3Bbc5sVuC7hzTfqI6HQCLqbUH6ONOGYTLKesY7AO0D+gvBjAQ30dYbARFIYPlz2YXQFtRcIX4O/wBpr+StotQJtIAAAAASUVORK5CYII='
+// The same two icons in white, laid over the grey ones while the pointer is on them (see `iconButton`).
+const COPY_ICON_HOT_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgBAMAAACBVGfHAAAAD1BMVEX///////////////8AAACRyXUHAAAABHRSTlPfuAP0lxQFOwAAAFlJREFUeNqt0dEJgDAMBNDDW0BwgbYuIGb/3dQGD5PP1vsKD8JBgpaCIajWswhWBwjMJ8vAWdhU7VCpaof9VHUEjgIOMEC5+wK0vPIz2AuFeELoL/zeY/q3F1CVQ9Oeny2nAAAAAElFTkSuQmCC'
+const CARD_ICON_HOT_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgBAMAAACBVGfHAAAAD1BMVEX///////////////8AAACRyXUHAAAABHRSTlME9p1YLOfTPgAAAGtJREFUeNpjYBgooCgIB0IgPpMgElAACjAKIxQzCkAJAzQBRkEDVAFFsF58KpiVQTxjJEPBQBBZQAnkHgWEABPQEENBYYSAIpADdCeSLYKCIB8owARgPhGGChjC/QYREELyrQA272ME0IAAAON8CvVd/ne3AAAAAElFTkSuQmCC'
 const CARD_ICON_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgBAMAAACBVGfHAAAAHlBMVEWfn5////9/f3+hoaGampqYmJgAAACampoAAAAAAACaaVFXAAAACHRSTlMVAQLwnVgA+L7Uq1MAAADNSURBVHjanZExD4IwEIXPYI5Zh86gSWeThjAbFFejUddrxc4koPx9C5RDjJNv/Pru7t0V7JfgP7BgiQ7g+EyiBQQsbB3RoWHVMwFUpCOocgQbJgBDVVgaEGFp6eib3nuwDNUpbqfGa+/Iqly6OOywgbqi1VYMQD/25PJdiIFLLE3UIA6A5I5MoXIGsnBNzk1CHhBlzZNcUPRjMXDp56kL7gFVfpWkL3ndeLlg04J6XFY5BxXqY/2tBD05EMofJ7RyPLLujmxWLPn3V07AG0j0or80eZ72AAAAAElFTkSuQmCC'
 const CARD_COLS = 80
@@ -338,18 +346,34 @@ const picturesDrawn = async ($: Call) => {
   return ['ghostty', 'wezterm', 'iterm.app', 'kitty'].includes(program) || (await $.env.get('KITTY_WINDOW_ID').catch(() => undefined)) !== undefined
 }
 
-// The second icon of a message: a small picture where pictures are drawn (the Image sits in the Button, so a press
-// anywhere on it copies, as on the copy icon beside it), else the glyph as text, padded like the copy icon. A picture
-// that is not drawn paints nothing, not even its alt, so the choice is made here.
-const cardButton = (ui: Elements, key: string, isPicture: boolean, onPress: () => void) => {
-  const { Button, Image } = ui
+// An icon button: a small picture where pictures are drawn (the Image sits in the Button, so a press anywhere on it
+// copies), else the glyph as text. A picture that is not drawn paints nothing, not even its alt, so the choice is made
+// here. Both icons are the same size, colour and line, so they read as a pair.
+// Under the pointer the terminal bars a picture button's left column (a `┃` in the theme's accent colour) and keeps
+// that column for it always. The icon is two cells in a Box two cells wide that cuts what is outside it, and the Button
+// is pulled one cell left inside, so the bar's column is cut off and never shows, and the icon is at the wall.
+// A picture does not light up under the pointer as a glyph does (the terminal inverts a text button), so the white one
+// is laid over the grey one while the pointer is on the icon: a Box with a key of its own is the hover scope, the white
+// Button sits in an absolute Box drawn `display: none` that the hover reveals, and it is pressed the same way.
+const iconButton = (ui: Elements, key: string, png: string, hotPng: string, glyph: string, isPicture: boolean, onPress: (surface?: RenderSurface) => void) => {
+  const { Box, Button, Image } = ui
+  const picture = (source: string, buttonKey: string) => (
+    <Box marginLeft={-1}>
+      <Button key={buttonKey} plain onPress={press => onPress(press.surface)}>
+        <Image source={{ png: source }} columns={2} rows={1} alt={glyph} />
+      </Button>
+    </Box>
+  )
 
   return isPicture ? (
-    <Button key={key} plain onPress={onPress}>
-      <Image source={{ png: CARD_ICON_PNG }} columns={2} rows={1} alt={CARD_GLYPH} />
-    </Button>
+    <Box key={`lit:${key}`} width={2} overflow="hidden">
+      {picture(png, key)}
+      <Box position="absolute" left={0} top={0} display="none" hover={{ display: 'flex' }}>
+        {picture(hotPng, `${key}:lit`)}
+      </Box>
+    </Box>
   ) : (
-    <Button key={key} label={labelFor(CARD_GLYPH)} plain dimColor onPress={onPress} />
+    <Button key={key} label={labelFor(glyph)} plain dimColor onPress={press => onPress(press.surface)} />
   )
 }
 
@@ -775,7 +799,9 @@ const isGlyph = (text: string) => {
 // rightwards. A two-cell glyph already fills its block: one space each side.
 // (Padding has to be real spaces: a variation selector, U+FE0E or U+FE0F, leaves the width at
 // one cell, and a hair or thin space, U+200A or U+2009, is counted as a whole cell.)
-const labelFor = (glyph: string) => (cells(glyph) === 1 ? ` ${glyph}   ` : ` ${glyph} `)
+// A glyph as the text of a button where no picture is drawn, and one blank after it: the gap to the next icon, and room for a
+// one-cell glyph a fallback font draws wider than its cell to spill into (the pointer's inverted block then covers all of it).
+const labelFor = (glyph: string) => `${glyph} `
 
 // The last thing you typed: a user row with text of its own (a tool's result is a user row with none), not a slash command.
 const lastUserText = async ($: Call) => {
@@ -787,6 +813,12 @@ const lastUserText = async ($: Call) => {
   }
 
   return undefined
+}
+
+const copyGlyphOf = async ($: Call) => {
+  const glyph = (await read($, copyGlyph)) as string
+
+  return isGlyph(glyph) ? glyph : DEFAULT_COPY_GLYPH
 }
 
 const iconLabel = async ($: Call) => {
@@ -1157,15 +1189,19 @@ export const register: Register = on => {
   // It is an ordinary child of that row, not an `absolute` piece, which the terminal
   // misplaces when the row is partly scrolled off. `align` is the side it sits on, two
   // cells in.
+  // The icons sit against the wall: the left edge of Claude's message, the right edge of yours. A picture needs no room
+  // (its bar column is cut off, see `iconButton`); a glyph on the right may spill past its cell, so it keeps one cell from
+  // the wall.
   const iconRow = (
     { Box }: Elements,
     mode: CopyMode,
     align: 'left' | 'right',
+    isPicture: boolean,
     button: unknown,
   ) => (
     <Box height={1} justifyContent={align === 'right' ? 'flex-end' : 'flex-start'}>
       <Box
-        {...(align === 'right' ? { marginRight: 2 } : { marginLeft: 2 })}
+        {...(align === 'right' && !isPicture ? { marginRight: 1 } : {})}
         display={mode === 'always' ? 'flex' : 'none'}
         {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}
       >
@@ -1181,7 +1217,7 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const text = e.props.text
-    const label = await iconLabel($)
+    const glyph = await copyGlyphOf($)
     const isPicture = await picturesDrawn($)
     // A bubble ends at the right edge, so its icon sits under its right corner; a plain row, under its start.
     const isBubble = await isBubbled($, e.viewport?.columns)
@@ -1189,10 +1225,10 @@ export const register: Register = on => {
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {iconRow(ui, mode, isBubble ? 'right' : 'left', (
-          <Box>
-            <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
-            {cardButton(ui, `card:${e.requestId}`, isPicture, () => copyCard($, text, 'right'))}
+        {iconRow(ui, mode, isBubble ? 'right' : 'left', isPicture, (
+          <Box gap={isPicture ? 1 : 0}>
+            {iconButton(ui, `copy:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, text, 'your message', surface))}
+            {iconButton(ui, `card:${e.requestId}`, CARD_ICON_PNG, CARD_ICON_HOT_PNG, CARD_GLYPH, isPicture, () => copyCard($, text, 'right'))}
           </Box>
         ))}
       </Box>
@@ -1206,16 +1242,16 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const text = e.props.text
-    const label = await iconLabel($)
+    const glyph = await copyGlyphOf($)
     const isPicture = await picturesDrawn($)
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {iconRow(ui, mode, 'left', (
-          <Box>
-            <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
-            {cardButton(ui, `card:${e.requestId}`, isPicture, () => copyCard($, text, 'left'))}
+        {iconRow(ui, mode, 'left', isPicture, (
+          <Box gap={isPicture ? 1 : 0}>
+            {iconButton(ui, `copy:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, text, 'the reply', surface))}
+            {iconButton(ui, `card:${e.requestId}`, CARD_ICON_PNG, CARD_ICON_HOT_PNG, CARD_GLYPH, isPicture, () => copyCard($, text, 'left'))}
           </Box>
         ))}
       </Box>
@@ -1235,14 +1271,13 @@ export const register: Register = on => {
     // column stretches), so a block reads as code at a glance, with or without a bubble around it.
     const body = <Box backgroundColor={CODE_BG}>{await next(e)}</Box>
     if (mode === 'off') return body
-    const label = await iconLabel($)
+    const glyph = await copyGlyphOf($)
+    const isPicture = await picturesDrawn($)
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {body}
-        {iconRow(ui, mode, 'left', (
-          <Button key={`copycode:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
-        ))}
+        {iconRow(ui, mode, 'left', isPicture, iconButton(ui, `copycode:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, source, 'the code', surface)))}
       </Box>
     )
   })

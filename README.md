@@ -15,8 +15,8 @@ Requires Claude Code 2.1.275 or later. Developed and tested on 2.1.346, on macOS
 - **Quote bar.** With bubbles off, or on a terminal narrower than 40 columns, Claude's replies get the same orange bar
   down their left side, like a markdown quote.
 - **Labels.** Optional `you` / `claude` words in front of each message. Off by default.
-- **Copy icons.** A small `⧉` under a message, a code block or a picture appears when the pointer is over it, and
-  copies that one thing: the message's raw markdown, the code alone, or the picture as an image.
+- **Copy icons.** A small copy icon (two overlapping squares) under a message, a code block or a picture appears when the pointer
+  is over it, turns white under the pointer, and copies that one thing: the message's raw markdown, the code alone, or the picture as an image.
 - **Code block background.** Fenced code in a reply is drawn on a grey rectangle.
 - **Message as a picture.** A second icon next to a message's copy icon (a small picture icon, or `◫` where the terminal draws no pictures) draws that message as a picture (monospace text
   in a bubble shape: orange bar for Claude, grey for you) and puts it on the clipboard, to paste into a chat or a document.
@@ -155,8 +155,8 @@ setting.
 | `/ecm bubbles style` `solid` · `dashed` · `cloud` · `cloud2` | The look of the bubbles' thin lines (below). With no name it shows the current style. |
 | `/ecm quote on` · `off` | The orange bar down Claude's replies when no bubble is drawn. |
 | `/ecm labels on` · `off` | `you` / `claude` in front of messages. Not drawn on a message that has a bubble. |
-| `/ecm copy icons hover` · `always` · `off` | When the `⧉` icons show: on hover, dimmed all the time, or never. `/ecm copy on` is `hover`. |
-| `/ecm copy glyph <character>` · `reset` | The icon's character: one visible character, one or two cells wide. |
+| `/ecm copy icons hover` · `always` · `off` | When the icons show: on hover, dimmed all the time, or never. `/ecm copy on` is `hover`. |
+| `/ecm copy glyph <character>` · `reset` | The character the copy icon is where the terminal draws no pictures (default `⿻`): one visible character, one or two cells wide. |
 | `/ecm copy last` | Copy Claude's last reply. |
 | `/ecm copy code [n]` | Copy a code block of the last reply that has one; no number means the last block. |
 | `/ecm copy image` | Copy the last picture the mod showed, as an image (macOS). |
@@ -174,9 +174,9 @@ Keys on the pinned picture's band: `f` fold, `h` hide, `c` copy. They work once 
 
 | Over | The icon sits | Copies |
 | --- | --- | --- |
-| Your message, Claude's reply | on a row of its own just below it, two cells in from the left (from the right for your bubble) | the raw text, markdown as written |
+| Your message, Claude's reply | on a row of its own just below it, against the wall: the left edge for Claude, the right edge for your bubble | the raw text, markdown as written |
 | Your message, Claude's reply, second icon (picture icon, `◫` as text) | right after the copy icon | the message drawn as a picture (see below) |
-| A code block | on the row just below the block | the code only: no fence lines, no language |
+| A code block | on the row just below the block, at its left edge | the code only: no fence lines, no language |
 | A picture | on a row just below the picture (beside its fold line with `/ecm copy icons always`) | the picture, as an image |
 
 A toast says what was copied, or why not. A copied image goes into Claude Code's prompt with **Ctrl+V**, not Cmd+V:
@@ -206,7 +206,7 @@ Settings are kept across sessions in Claude Code's store under these keys; the d
 | `quote` | `true` / `false` | `true` |
 | `labels` | `true` / `false` | `false` |
 | `copy` | `hover` / `always` / `off` | `hover` |
-| `copyGlyph` | one character | `⧉` |
+| `copyGlyph` | one character | `⿻` |
 
 The pinned picture and the fold state belong to the session and are not kept.
 
@@ -250,8 +250,10 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
   The message stays on this machine: it is in a temporary folder while the picture is drawn, and the folder is removed after.
 - Copying an image, and converting non-PNG pictures, need macOS (`osascript`, `sips`). Without `sips` only PNGs under
   2 MiB are shown. Copying happens on the machine Claude Code runs on, so over SSH it is not your clipboard.
-- `⧉` (U+29C9) is missing from common terminal fonts, so a fallback font draws it, sometimes wider than a cell. It has
-  padding for that; if it still collides with something, pick another with `/ecm copy glyph`.
+- The two icons are small pictures (32x32, grey, white under the pointer), drawn only where the terminal draws pictures (see
+  Terminals). Elsewhere they are the text glyphs `⿻` (two cells wide, from a fallback font in most terminal fonts) and `◫`,
+  with one blank after each; change the first with `/ecm copy glyph`. The terminal draws a bar left of a picture button under
+  the pointer; the icons hide its column so it does not show.
 - Hover needs the terminal to report mouse movement. It was tested with simulated movement, not a real mouse through
   Herdr. If no icon appears, use `/ecm copy icons always` or the copy commands.
 - Pictures Claude read show `[image]` without a file name after a reload, until the next `Read`.

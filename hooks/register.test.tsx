@@ -7,7 +7,7 @@ const PNG =
 
 // The picture a row draws, not the small card icon (an Image too, with the glyph as its alt) on a message.
 const pictureOf = async (ui: { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }) =>
-  (await ui.findAll({ type: 'Image' })).find(i => i.props.alt !== '◫')
+  (await ui.findAll({ type: 'Image' })).find(i => i.props.alt !== '◫' && i.props.alt !== '⿻')
 
 const BAND = {
   plugin: 'ecm',
@@ -724,14 +724,15 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   let ui = await mount(replyRow('hi'))
   let icon = await iconOf(ui, 'copy:m1')
   expect(icon.hasButton).toBe(true)
-  // ⧉ is a one-cell glyph that a fallback font draws wide: one space before and three after, so the block
-  // the terminal inverts under the pointer is five cells and what spills to the right lands on it.
-  expect(icon.label).toBe(' ⧉   ')
+  // Where no picture is drawn the icon is a glyph: one cell and one blank after it, for a glyph a fallback font draws
+  // wider than its cell to spill into (the block the terminal inverts under the pointer then covers it).
+  expect(icon.label).toBe('⿻ ')
   expect(icon.display).toBe('none')
-  // Below the message, on a row of its own, two cells in from the left. Nothing covered. It is an ordinary
-  // child of that row, not an absolute piece, which the terminal misplaces when the row is partly scrolled off.
+  // Below the message, on a row of its own, against the left wall (a picture is pulled back over its focus column).
+  // Nothing covered. It is an ordinary child of that row, not an absolute piece, which the terminal misplaces when the
+  // row is partly scrolled off.
   expect(icon.align).toBe('flex-start')
-  expect(icon.marginLeft).toBe(2)
+  expect(icon.marginLeft).toBeUndefined()
   expect(icon.absolute).toBe(0)
   expect(icon.hasRow).toBe(true) // the row is reserved, so showing the icon moves nothing
   await ui.unmount()
@@ -798,12 +799,12 @@ test('with a bubble the icon sits under its corner; saved settings are restored'
   const reply = await iconOf(ui, 'copy:m1')
   expect(reply.display).toBe('flex')
   expect(reply.align).toBe('flex-start')
-  expect(reply.marginLeft).toBe(2)
+  expect(reply.marginLeft).toBeUndefined() // against the wall
   await ui.unmount()
   ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })
   const mine = await iconOf(ui, 'copy:u1')
   expect(mine.align).toBe('flex-end')
-  expect(mine.marginRight).toBe(2)
+  expect(mine.marginRight).toBe(1) // a glyph keeps a cell from the right wall: a fallback font may spill past its cell
   expect(mine.marginLeft).toBeUndefined()
   await ui.unmount()
 
@@ -821,7 +822,7 @@ test('a code block has its own copy icon', async ($, on) => {
 
   let ui = await mount(codeRow('const a = 1\nconst b = 2'))
   const icon = await iconOf(ui, 'copycode:cb1')
-  expect(icon.label).toBe(' ⧉   ')
+  expect(icon.label).toBe('⿻ ')
   expect(icon.display).toBe('none')
   // Under the block, on its own reserved row: it never covers the code or a bubble's border.
   expect(icon.align).toBe('flex-start')
@@ -934,7 +935,7 @@ test('a picture\'s copy icon: beside the fold line on hover; macOS only; cleans 
   const ui = (await $.ui.mount(RESULT as never)) as unknown as Mounted
   const icon = await iconOf(ui, 'copy-image:r:toolu_f')
   expect(icon.hasButton).toBe(true)
-  expect(icon.label).toBe(' ⧉   ')
+  expect(icon.label).toBe('⿻ ')
   expect(icon.display).toBe('none') // hover is the default
   // The terminal does not count the pointer over a fold Button (or its row) as over the picture, so an icon beside the
   // fold line could not be reached: it hid as the pointer moved toward it. It is on a row of its own below the
@@ -960,7 +961,7 @@ test('a picture\'s copy icon: beside the fold line on hover; macOS only; cleans 
   await off.unmount()
 })
 
-test('the icon glyph: ⧉ by default, one or two cells, kept across sessions, bad input refused', async ($, on) => {
+test('the icon glyph: ⿻ by default, one or two cells, kept across sessions, bad input refused', async ($, on) => {
   engineRow(on)
   const w = copyWorld(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -973,34 +974,34 @@ test('the icon glyph: ⧉ by default, one or two cells, kept across sessions, ba
     return found
   }
 
-  // The default, with the padding a one-cell glyph gets (1 before, 3 after).
-  expect(await label()).toBe(' ⧉   ')
-  expect((await runEcm($, 'copy glyph')).text).toBe('copy glyph is ⧉: /ecm copy glyph <one character> | reset')
+  // The default, with the one blank a one-cell glyph gets after it.
+  expect(await label()).toBe('⿻ ')
+  expect((await runEcm($, 'copy glyph')).text).toBe('copy glyph is ⿻: /ecm copy glyph <one character> | reset')
 
-  // A two-cell glyph (East Asian Wide, ⿻) fills its block already: one space each side.
+  // A two-cell glyph (East Asian Wide, ⿻) fills its cells already; the blank after it is the gap to the next icon.
   expect((await runEcm($, 'copy glyph ⿻')).text).toBe('copy glyph ⿻')
   expect(w.store.copyGlyph).toBe('⿻') // kept across sessions
-  expect(await label()).toBe(' ⿻ ')
+  expect(await label()).toBe('⿻ ')
   // Another one-cell glyph gets the one-cell padding; an emoji counts as two.
   await runEcm($, 'copy glyph ◫')
-  expect(await label()).toBe(' ◫   ')
+  expect(await label()).toBe('◫ ')
   await runEcm($, 'copy glyph 📋')
-  expect(await label()).toBe(' 📋 ')
+  expect(await label()).toBe('📋 ')
 
   // Refused, and the glyph stays as it was: two characters, none, a combining mark's sequence, a joiner
   // sequence, a control, a zero-width space, an ideographic space.
-  const bad = ['ab', 'é', '👨‍👩', '\u0007', '​', '⧉⧉']
+  const bad = ['ab', 'é', '👨‍👩', '\u0007', '​', '⿻⿻']
   for (const glyph of bad) {
     const said = (await runEcm($, `copy glyph ${glyph}`)).text
     expect([JSON.stringify(glyph), said]).toEqual([JSON.stringify(glyph), expect.stringMatching(/needs exactly one visible character/)])
   }
   expect(w.store.copyGlyph).toBe('📋')
-  expect(await label()).toBe(' 📋 ')
+  expect(await label()).toBe('📋 ')
 
-  // reset brings ⧉ back.
-  expect((await runEcm($, 'copy glyph reset')).text).toBe('copy glyph ⧉')
-  expect(w.store.copyGlyph).toBe('⧉')
-  expect(await label()).toBe(' ⧉   ')
+  // reset brings ⿻ back.
+  expect((await runEcm($, 'copy glyph reset')).text).toBe('copy glyph ⿻')
+  expect(w.store.copyGlyph).toBe('⿻')
+  expect(await label()).toBe('⿻ ')
 })
 
 test('a saved glyph is restored at the start; a bad saved one is ignored', async ($, on) => {
@@ -1014,12 +1015,12 @@ test('a saved glyph is restored at the start; a bad saved one is ignored', async
 
     return found
   }
-  expect(await label()).toBe(' ⿻ ')
+  expect(await label()).toBe('⿻ ')
 
   // A saved value that is not one character (edited by hand, or from another version) is not used.
   world.store.copyGlyph = 'zz'
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(await label()).toBe(' ⿻ ') // the atom keeps what it had; only a valid value replaces it
+  expect(await label()).toBe('⿻ ') // the atom keeps what it had; only a valid value replaces it
 })
 
 // ---- quote line --------------------------------------------------------------
@@ -1260,7 +1261,7 @@ test('a prompt with no attachment draws no picture under your message', async ($
   await $.prompt.submit({ text: 'hello' } as never).catch(() => undefined)
 
   const ui = (await $.ui.mount({ ...USER, viewport: { columns: 100, rows: 40 } } as never)) as unknown as Mounted
-  expect((await ui.findAll({ type: 'Image' })).filter(i => i.props.alt !== '◫')).toEqual([])
+  expect((await ui.findAll({ type: 'Image' })).filter(i => i.props.alt !== '◫' && i.props.alt !== '⿻')).toEqual([])
   expect((await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key).startsWith('fold:'))).toEqual([])
   await ui.unmount()
 })
@@ -1374,11 +1375,11 @@ test('a message has a second icon beside the copy icon: a small picture where pi
   // not even its alt: the glyph is a text button, padded like the copy icon.
   env.HERDR_ENV = '1'
   for (const [row, key] of rows) {
-    expect(await cardOf(row, key)).toEqual({ hasButton: true, label: ' ◫   ', icon: undefined })
+    expect(await cardOf(row, key)).toEqual({ hasButton: true, label: '◫ ', icon: undefined })
   }
   delete env.HERDR_ENV
   env.TERM_PROGRAM = 'Apple_Terminal'
-  expect(await cardOf(rows[0][0], 'card:m1')).toEqual({ hasButton: true, label: ' ◫   ', icon: undefined })
+  expect(await cardOf(rows[0][0], 'card:m1')).toEqual({ hasButton: true, label: '◫ ', icon: undefined })
 })
 
 // The thin lines of a bubble come in four styles. The bar's side has no line (the top and bottom lines run across the bar's
@@ -1443,4 +1444,40 @@ test('the bubble style is solid by default, restored from the store at the start
   w.store.bubbleStyle = 'wavy'
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect((await runEcm($, 'bubbles style')).text).toMatch(/^bubble style is dashed/) // the earlier value stays: a bad one is not taken
+})
+
+// The two icons are a pair: where pictures are drawn both are small pictures of the same size, each in a Box two cells wide
+// that cuts what is outside it (the terminal's pointer bar sits in a picture button's own left column, which is pulled out of
+// that Box and so never shows), a one-cell gap between them, and a white copy of each laid over it while the pointer is on
+// it. The row sits against the wall: Claude's on the left, yours on the right, a code block's on the left of the block.
+test('the copy and card icons are a pair of equal pictures, against the wall, the bar column cut off, white on hover', async ($, on) => {
+  engineRow(on)
+  copyWorld(on, { bubbles: true })
+  on('env.get', (_, e) => ({ value: e.name === 'CLAUDE_CODE_FORCE_TERMINAL_IMAGES' ? '1' : undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const look = async (row: unknown) => {
+    const ui = (await $.ui.mount(row as never)) as unknown as Mounted
+    const images = (await ui.findAll({ type: 'Image' })).map(i => i.props)
+    const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+    const buttons = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.key))
+    await ui.unmount()
+    const revealRow = boxes.find(b => b.display !== undefined && b.position === undefined)
+
+    return {
+      images: images.map(i => `${i.columns}x${i.rows} ${i.alt}`),
+      clips: boxes.filter(b => b.width === 2 && b.overflow === 'hidden').length, // one per icon
+      pulled: boxes.filter(b => b.marginLeft === -1).length, // the Button of each picture, grey and white
+      lit: boxes.filter(b => b.position === 'absolute' && b.display === 'none').length,
+      gap: boxes.find(b => b.gap !== undefined)?.gap,
+      rowMargins: [revealRow?.marginLeft, revealRow?.marginRight],
+      buttons: buttons.filter(k => !k.startsWith('hv')),
+    }
+  }
+  const two = ['2x1 ⿻', '2x1 ⿻', '2x1 ◫', '2x1 ◫'] // grey and white of each
+  const claude = await look(replyRow('hi'))
+  expect(claude).toMatchObject({ images: two, clips: 2, pulled: 4, lit: 2, gap: 1, rowMargins: [undefined, undefined] })
+  expect(claude.buttons).toEqual(['copy:m1', 'copy:m1:lit', 'card:m1', 'card:m1:lit'])
+  expect(await look({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })).toMatchObject({ images: two, clips: 2, rowMargins: [undefined, undefined] })
+  expect(await look(codeRow('const a = 1'))).toMatchObject({ images: ['2x1 ⿻', '2x1 ⿻'], clips: 1, pulled: 2, lit: 1, rowMargins: [undefined, undefined] })
 })
