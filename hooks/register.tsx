@@ -4,7 +4,11 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Shown } from '../types'
 
 const shown = atom({ plugin: 'img', key: 'shown' } as const, null, {
-  shape: 'shown-2',
+  shape: 'shown-3',
+})
+// Which pictures are folded, by key; '*' is every picture not named. Absent: open.
+const folded = atom({ plugin: 'img', key: 'folded' } as const, {}, {
+  shape: 'folded-1',
 })
 
 // Image bytes are capped at 2 MiB decoded (ImageProps); the box is cells.
@@ -41,6 +45,41 @@ const altFor = (path?: string, size?: Pic) => {
 
   return `[img: ${path.split('/').pop()}${dims} · /img --open ${quoted}]`
 }
+
+const isFolded = (rec: Record<string, boolean>, key: string) => rec[key] ?? rec['*'] ?? false
+
+const toggle = ($: Call, key: string) =>
+  update($, folded, rec => ({ ...rec, [key]: !isFolded(rec, key) }))
+
+type Item = { key: string; pic: Pic; path?: string }
+type Elements = ReturnType<Call['ui']['resolve']>
+
+// Each picture is a button line (name, size, what a press does) and, unless it
+// is folded, the picture under it. `key` names it in `folded`: a Read's
+// tool_use_id, a reply's id and path, or 'band'.
+const pictureRows = (
+  $: Call,
+  { Box, Button, Image }: Elements,
+  rec: Record<string, boolean>,
+  items: Item[],
+  columns: number,
+  maxRows: number,
+) =>
+  items.map(({ key, pic, path }) => {
+    const isOpen = !isFolded(rec, key)
+    const fit = fitCells(pic, columns, maxRows)
+    const name = path === undefined ? 'image' : path.split('/').pop()
+    const label = `${isOpen ? '▾' : '▸'} ${name} ${pic.width}x${pic.height} — ${isOpen ? 'fold' : 'expand'}`
+
+    return (
+      <Box flexDirection="column">
+        <Button key={`fold:${key}`} label={label} onPress={() => toggle($, key)} />
+        {isOpen && (
+          <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
+        )}
+      </Box>
+    )
+  })
 
 const once = (key: string, make: () => Promise<Pic | null>) => {
   if (!memo.has(key)) memo.set(key, make().catch(() => null))
@@ -139,7 +178,7 @@ const herdrHint = async ($: Call) => {
     .run(['sh', '-c', 'printf "%s|%s" "$HERDR_ENV" "$CLAUDE_CODE_FORCE_TERMINAL_IMAGES"'])
     .then(r => r.stdout, () => '')
   if (env === '1|') {
-    $.ui.toast('Herdr 안에서는 그림이 글자로만 보입니다. CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1 claude 로 실행하거나 /img --open <경로> 를 쓰세요.')
+    $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /img --open <path>.')
   }
 }
 
@@ -148,7 +187,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'img',
       description: 'Show a picture (png, jpg, heic, ...) above the prompt',
-      argumentHint: '<path> | --open <path> | off',
+      argumentHint: '<path> | --open <path> | fold | unfold | off',
     })
     await herdrHint($)
 
@@ -166,11 +205,17 @@ export const register: Register = on => {
     const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
     const arg = e.args.trim().replace(/^(['"])(.*)\1$/, '$2')
 
-    if (arg === '') return say('usage: /img <path> | /img off')
+    if (arg === '') return say('usage: /img <path> | --open <path> | fold | unfold | off')
     if (arg === 'off') {
       await update($, shown, () => null)
 
       return say('img: hidden')
+    }
+    // Where a click cannot reach the fold buttons: fold or unfold every picture.
+    if (arg === 'fold' || arg === 'unfold') {
+      await update($, folded, (): Record<string, boolean> => (arg === 'fold' ? { '*': true } : {}))
+
+      return say(`img: pictures ${arg}ed`)
     }
 
     if (arg === '--open' || arg.startsWith('--open ')) {
@@ -190,29 +235,25 @@ export const register: Register = on => {
     const pic = await toPng($, { path }).catch(() => null)
     if (pic === null) return say(`img: not a picture I can show: ${path}`)
 
-    const box: Shown = { ...pic, alt: altFor(path, pic) }
+    const box: Shown = { ...pic, path }
     await update($, shown, () => box)
 
-    return say(`img: ${box.alt}`)
+    return say(`img: ${altFor(path, pic)}`)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const box = await read($, shown)
     if (box === null || e.props.hasSurvey) return next(e)
 
-    const { Box, Button, Image } = $.ui.resolve(e)
-    // Leave one row for the button.
-    const fit = fitCells(box, e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1))
+    const ui = $.ui.resolve(e)
+    const { Box, Button } = ui
+    const rec = await read($, folded)
+    // The fold line and the hide button take one row between them.
+    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1))
 
     return (
       <Box flexDirection="column">
-        <Image
-          key="picture"
-          source={{ png: box.png }}
-          columns={fit.columns}
-          rows={fit.rows}
-          alt={box.alt}
-        />
+        {rows}
         <Button key="hide" label="Hide picture" onPress={() => update($, shown, () => null)} />
       </Box>
     )
@@ -224,40 +265,38 @@ export const register: Register = on => {
     const pic = b64 === undefined ? null : await once(`r:${e.props.tool_use_id}`, () => toPng($, { base64: b64 }))
     if (pic === null) return next(e)
 
-    const { Box, Image } = $.ui.resolve(e)
-    const fit = fitCells(pic, (e.viewport?.columns ?? 80) - 4, MAX_ROWS)
+    const rec = await read($, folded)
+    const item = { key: `r:${e.props.tool_use_id}`, pic, path: readPaths.get(e.props.tool_use_id) }
+    const { Box } = $.ui.resolve(e)
 
     return (
       <Box flexDirection="column">
         {await next(e)}
-        <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(readPaths.get(e.props.tool_use_id), pic)} />
+        {pictureRows($, $.ui.resolve(e), rec, [item], (e.viewport?.columns ?? 80) - 4, MAX_ROWS)}
       </Box>
     )
   })
 
   // Automatic (a), folded: Read runs are one count line, so the group draws them.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
-    const pics: { pic: Pic; path?: string }[] = []
+    const items: Item[] = []
     for (const call of e.props.calls) {
       const b64 = call.tool === 'Read' && !call.isErrored ? readImage(call.output) : undefined
-      if (b64 === undefined || pics.length >= MAX_PER_ROW) continue
+      if (b64 === undefined || items.length >= MAX_PER_ROW) continue
       const pic = await once(`r:${call.tool_use_id}`, () => toPng($, { base64: b64 }))
       const path = (call.input as { file_path?: string } | undefined)?.file_path
-      if (pic !== null) pics.push({ pic, path })
+      // The same key the Read's own ToolResult row would use.
+      if (pic !== null) items.push({ key: `r:${call.tool_use_id}`, pic, path })
     }
-    if (pics.length === 0) return next(e)
+    if (items.length === 0) return next(e)
 
-    const { Box, Image } = $.ui.resolve(e)
-    const columns = (e.viewport?.columns ?? 80) - 4
+    const rec = await read($, folded)
+    const { Box } = $.ui.resolve(e)
 
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pics.map(({ pic, path }) => {
-          const fit = fitCells(pic, columns, MAX_ROWS)
-
-          return <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
-        })}
+        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS)}
       </Box>
     )
   })
@@ -265,27 +304,24 @@ export const register: Register = on => {
   // Automatic (b): picture paths in the model's text, under that block.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const paths = [...new Set(e.props.text.match(PATH) ?? [])].slice(0, MAX_PER_ROW)
-    const pics: { pic: Pic; path: string }[] = []
+    const items: Item[] = []
     for (const raw of paths) {
       const path = await expand($, raw)
       const stat = await $.fs.stat(path).catch(() => null)
       if (stat === null || stat.kind !== 'file') continue
       const pic = await once(`p:${path}:${stat.mtimeMs}:${stat.size}`, () => toPng($, { path }))
-      if (pic !== null) pics.push({ pic, path })
+      // Per message and path: the same path in another reply folds on its own.
+      if (pic !== null) items.push({ key: `m:${e.requestId}:${path}`, pic, path })
     }
-    if (pics.length === 0) return next(e)
+    if (items.length === 0) return next(e)
 
-    const { Box, Image } = $.ui.resolve(e)
-    const columns = (e.viewport?.columns ?? 80) - 4
+    const rec = await read($, folded)
+    const { Box } = $.ui.resolve(e)
 
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pics.map(({ pic, path }) => {
-          const fit = fitCells(pic, columns, MAX_ROWS)
-
-          return <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
-        })}
+        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS)}
       </Box>
     )
   })
