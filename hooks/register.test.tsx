@@ -307,7 +307,8 @@ const rowTexts = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
     findAll: (q: { type: string }) => Promise<{ text?: string }[]>
     unmount: () => Promise<void>
   }
-  const found = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  // The quote line (a column of ▌) is a decoration, not one of the row's texts.
+  const found = (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(text => !text?.startsWith('▌'))
   await ui.unmount()
 
   return found
@@ -578,7 +579,7 @@ const iconOf = async (ui: Mounted, key: string) => {
     // The icon's own Box is the one that is absolute (messages, code) or has a display.
     display: boxes.find(b => b.display !== undefined)?.display,
     hover: boxes.find(b => b.display !== undefined)?.hover,
-    place: boxes.find(b => b.position === 'absolute'),
+    place: boxes.find(b => b.position === 'absolute' && b.display !== undefined),
     // The reserved one-row Box the icon sits in: there while icons are on, even before the pointer comes.
     hasRow: boxes.some(b => b.height === 1),
   }
@@ -902,4 +903,84 @@ test('a saved glyph is restored at the start; a bad saved one is ignored', async
   world.store.copyGlyph = 'zz'
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(await label()).toBe(' ⿻ ') // the atom keeps what it had; only a valid value replaces it
+})
+
+// ---- quote line --------------------------------------------------------------
+
+// The line of a mounted reply: its Text (a column of ▌) and the Box that places it.
+const quoteOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row: unknown) => {
+  const ui = (await $.ui.mount(row as never)) as {
+    findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown>; text?: string }[]>
+    unmount: () => Promise<void>
+  }
+  const texts = await ui.findAll({ type: 'Text' })
+  const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  await ui.unmount()
+  const bar = texts.find(t => t.text?.startsWith('▌'))
+
+  return {
+    hasLine: bar !== undefined,
+    color: bar?.props.color,
+    rows: bar?.text?.split('\n').filter(Boolean).length,
+    place: boxes.find(b => b.position === 'absolute' && b.width === 1),
+    indent: boxes.find(b => b.paddingLeft !== undefined)?.paddingLeft,
+  }
+}
+
+test('the quote line: on by default, a bold yellow column down the left of Claude\'s reply', async ($, on) => {
+  engineRow(on)
+  copyWorld(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const line = await quoteOf($, replyRow('a long\nreply\nwith lines'))
+  expect(line.hasLine).toBe(true)
+  expect(line.color).toBe('#E5B800') // a mid-tone yellow
+  expect(line.indent).toBe(2) // the text sits two cells right of the line: one for it, one blank
+  // One piece, stretched by top and bottom to the reply's whole height; it starts one row down
+  // to skip the blank row the engine draws above a message. Nothing about its height is guessed.
+  expect(line.place).toMatchObject({ position: 'absolute', left: 0, top: 1, bottom: 0, width: 1, overflow: 'hidden' })
+  expect(line.rows).toBe(400) // more rows than any reply, cut to the reply's height by overflow
+
+  // A summary, and what you typed, are not quoted.
+  expect((await quoteOf($, replyRow('s', { isSummary: true }))).hasLine).toBe(false)
+  expect((await quoteOf($, { ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })).hasLine).toBe(false)
+})
+
+test('/ecm quote on|off, kept across sessions', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect((await runEcm($, 'quote')).text).toBe('quote line is on (/ecm quote on|off)')
+  expect((await runEcm($, 'quote off')).text).toBe('quote line off')
+  expect(w.store.quote).toBe(false) // kept
+  expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
+  expect((await runEcm($, 'quote')).text).toBe('quote line is off (/ecm quote on|off)')
+
+  expect((await runEcm($, 'quote on')).text).toBe('quote line on')
+  expect(w.store.quote).toBe(true)
+  expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
+  expect((await runEcm($, 'nonsense')).text).toMatch(/quote on\|off/)
+})
+
+test('the quote line: a saved off is restored; bubbles take its place; labels sit beside it', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on, { quote: false })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // An earlier session turned it off: it stays off.
+  expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
+  await runEcm($, 'quote on')
+
+  // Bubbles on: the bubble tells the two apart, so no line.
+  await runEcm($, 'bubbles on')
+  expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
+  await runEcm($, 'bubbles off')
+  expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
+
+  // Labels on too: both are drawn, the engine's row stays.
+  await runEcm($, 'labels on')
+  expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
+  expect(await rowTexts($, replyRow('hi'))).toEqual(['claude ', 'engine'])
+  expect(w.store.labels).toBe(true)
 })

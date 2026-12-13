@@ -3,8 +3,9 @@
 [한국어](README.ko.md)
 
 A collection of mods for the Claude Code terminal, installed as one plugin named `ecm`.
-Currently it holds four features: [picture display](#pictures-img), [you/claude labels](#labels-ecm-labels),
-[chat bubbles](#bubbles-ecm-bubbles) and [copy icons](#copy-ecm-copy). More will be added.
+Currently it holds five features: [picture display](#pictures-img), [you/claude labels](#labels-ecm-labels),
+[a quote line](#quote-line-ecm-quote) down Claude's replies, [chat bubbles](#bubbles-ecm-bubbles) and
+[copy icons](#copy-ecm-copy). More will be added.
 
 ## Install
 
@@ -105,6 +106,20 @@ claude ⏺ It is a screenshot of …
   left alone. A reply's first block carries the word, its later blocks are indented the same.
 - The label sits beside the row, so the row's own background colour (your prompt's grey) does not reach under it.
   Colours and words are fixed for now.
+
+## Quote line (`/ecm quote`)
+
+A bold yellow line down the left of every reply from Claude, like a markdown quote (`>`), so you can tell its text
+from yours at a glance. It follows the reply's whole height, whatever the reply holds (lists, code blocks, wrapped
+lines); the text sits two cells to its right and the engine's row is drawn as before.
+
+- `/ecm quote on` · `/ecm quote off` · `/ecm quote` (shows the state). **On by default**, and the choice is kept
+  across sessions.
+- Only Claude's reply text is lined: not what you typed, tool calls and results, pictures or summaries.
+- Bubbles already tell the two apart, so with bubbles on there is no line. With labels on you get both: the line,
+  then `claude` and the reply. The copy icon sits under the line's end, aligned with the text.
+- The line is `▌` (a left half block, drawn by the terminal itself, no font involved) in `#E5B800`, a mid-tone yellow
+  that reads on dark and light terminals.
 
 ## Bubbles (`/ecm bubbles`)
 

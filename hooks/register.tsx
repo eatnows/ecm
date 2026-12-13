@@ -38,6 +38,11 @@ const copyIcons = atom({ plugin: 'ecm', key: 'copy' } as const, 'hover', {
 const copyGlyph = atom({ plugin: 'ecm', key: 'copyGlyph' } as const, DEFAULT_COPY_GLYPH, {
   shape: 'glyph-1',
 })
+// Whether Claude's reply has a bold line down its left edge, like a markdown quote (>).
+// On by default (it is there to tell Claude's text from yours at a glance); kept in $.store.
+const quote = atom({ plugin: 'ecm', key: 'quote' } as const, true, {
+  shape: 'quote-1',
+})
 const folded = atom({ plugin: 'ecm', key: 'folded' } as const, {}, {
   shape: 'folded-1',
 })
@@ -56,6 +61,10 @@ const SIZES = [1600, 1000, 600]
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
 const MIN_BUBBLE_COLUMNS = 40
+// The quote line: a left half block, drawn by the terminal itself (no font involved), in a
+// mid-tone yellow that reads on a dark and a light terminal.
+const QUOTE_BAR = '▌'
+const QUOTE_COLOR = '#E5B800'
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
@@ -427,6 +436,11 @@ const setCopyMode = async ($: Call, mode: CopyMode) => {
   await $.store.set('copy', mode)
 }
 
+const setQuote = async ($: Call, isOn: boolean) => {
+  await update($, quote, () => isOn)
+  await $.store.set('quote', isOn)
+}
+
 const setBubbles = async ($: Call, isOn: boolean) => {
   await update($, bubbles, () => isOn)
   await $.store.set('bubbles', isOn)
@@ -441,12 +455,14 @@ export const register: Register = on => {
     })
     await $.command.register({
       name: 'ecm',
-      description: 'ecm mods: fold | unfold pictures, labels, bubbles, copy',
-      argumentHint: 'fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image',
+      description: 'ecm mods: fold | unfold pictures, labels, bubbles, quote, copy',
+      argumentHint: 'fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
     if ((await $.store.get('bubbles').catch(() => undefined)) === true) await update($, bubbles, () => true)
+    const savedQuote = await $.store.get('quote').catch(() => undefined)
+    if (typeof savedQuote === 'boolean') await update($, quote, () => savedQuote)
     const savedGlyph = await $.store.get('copyGlyph').catch(() => undefined)
     if (typeof savedGlyph === 'string' && isGlyph(savedGlyph)) await update($, copyGlyph, () => savedGlyph)
     const savedCopy = await $.store.get('copy').catch(() => undefined)
@@ -515,6 +531,12 @@ export const register: Register = on => {
 
       return say(`copy icons are ${await copyMode($)}: /ecm copy icons hover|always|off · last · code [n] · image`)
     }
+    if (word === 'quote' && (rest === 'on' || rest === 'off')) {
+      await setQuote($, rest === 'on')
+
+      return say(`quote line ${rest}`)
+    }
+    if (word === 'quote') return say(`quote line is ${(await read($, quote)) ? 'on' : 'off'} (/ecm quote on|off)`)
     if (word === 'bubbles' && (rest === 'on' || rest === 'off')) {
       await setBubbles($, rest === 'on')
 
@@ -523,7 +545,7 @@ export const register: Register = on => {
     if (word === 'bubbles') return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'} (/ecm bubbles on|off)`)
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image')
+    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image')
   })
 
   // Manual: /img <path> pins a picture above the prompt, /img off hides it.
@@ -730,6 +752,29 @@ export const register: Register = on => {
         {iconRow(ui, mode, { left: 2 }, (
           <Button key={`copycode:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
         ))}
+      </Box>
+    )
+  })
+
+  // Quote line: a bold yellow line down the left of Claude's reply, as a markdown quote
+  // (>) has. The engine's row (`next`) goes in unchanged, two cells to the right of the line.
+  // The line is one piece placed `absolute` with both `top` and `bottom`, so it is as tall as
+  // the whole reply whatever it holds (lists, code blocks, wrapped lines), and it starts one
+  // row down to skip the blank row the engine puts above every message. Registered after the
+  // copy hooks (so their icon row sits below the line, aligned with the text) and before the
+  // labels hook (so the line is leftmost and the label follows it). Bubbles already tell the
+  // two apart, so they take its place.
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    if (e.props.isSummary === true || !(await read($, quote)) || (await read($, bubbles))) return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+
+    return (
+      <Box paddingLeft={2}>
+        {await next(e)}
+        <Box position="absolute" left={0} top={1} bottom={0} width={1} overflow="hidden">
+          <Text color={QUOTE_COLOR}>{`${QUOTE_BAR}\n`.repeat(400)}</Text>
+        </Box>
       </Box>
     )
   })

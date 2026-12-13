@@ -11,6 +11,8 @@ declare module 'claude-code' {
       // Whether the person's text is a right bubble and Claude's a left one; also kept in $.store.
       bubbles: Shaped<boolean>
       // When the copy icons show: 'hover', 'always' or 'off'; also kept in $.store.
+      // Whether Claude's reply has a bold yellow line down its left; also kept in $.store.
+      quote: Shaped<boolean>
       copy: Shaped<string>
       // The character of the copy icon (one or two cells); also kept in $.store as copyGlyph.
       copyGlyph: Shaped<string>
