@@ -7,6 +7,12 @@ const shown = atom({ plugin: 'ecm', key: 'shown' } as const, null, {
   shape: 'shown-3',
 })
 // Which pictures are folded, by key; '*' is every picture not named. Absent: open.
+// Whether `you` / `claude` labels are drawn. Off by default; /ecm labels on|off.
+// Also kept in $.store, which outlives the session: $.state alone would start
+// every new session with it off.
+const labels = atom({ plugin: 'ecm', key: 'labels' } as const, false, {
+  shape: 'labels-1',
+})
 const folded = atom({ plugin: 'ecm', key: 'folded' } as const, {}, {
   shape: 'folded-1',
 })
@@ -21,6 +27,9 @@ const CELL_H = 16
 // Fallback sizes (longest side) when a converted PNG is still over MAX_BYTES.
 const SIZES = [1600, 1000, 600]
 // An absolute or ~ path to a picture; not the tail of a URL.
+// Equal width, so the engine's own `❯` and `⏺` marks line up under each other.
+const LABEL_YOU = 'you    '
+const LABEL_CLAUDE = 'claude '
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
@@ -51,7 +60,7 @@ const isFolded = (rec: Record<string, boolean>, key: string) => rec[key] ?? rec[
 const toggle = ($: Call, key: string) =>
   update($, folded, rec => ({ ...rec, [key]: !isFolded(rec, key) }))
 
-type Item = { key: string; pic: Pic; path?: string }
+type Item = { key: string; pic: Pic; path?: string; hotkey?: string }
 type Elements = ReturnType<Call['ui']['resolve']>
 
 // Each picture is a button line (name, size, what a press does) and, unless it
@@ -65,15 +74,18 @@ const pictureRows = (
   columns: number,
   maxRows: number,
 ) =>
-  items.map(({ key, pic, path }) => {
+  items.map(({ key, pic, path, hotkey }) => {
     const isOpen = !isFolded(rec, key)
     const fit = fitCells(pic, columns, maxRows)
     const name = path === undefined ? 'image' : path.split('/').pop()
-    const label = `${isOpen ? '▾' : '▸'} ${name} ${pic.width}x${pic.height} — ${isOpen ? 'fold' : 'expand'}`
+    // A hotkey works only where the plugin's site (the band) holds the focus.
+    const hint = hotkey === undefined ? '' : ` [${hotkey}]`
+    const label = `${isOpen ? '▾' : '▸'} ${name} ${pic.width}x${pic.height} — ${isOpen ? 'fold' : 'expand'}${hint}`
+    const keys = hotkey === undefined ? {} : { hotkey }
 
     return (
       <Box flexDirection="column">
-        <Button key={`fold:${key}`} label={label} onPress={() => toggle($, key)} />
+        <Button key={`fold:${key}`} label={label} onPress={() => toggle($, key)} {...keys} />
         {isOpen && (
           <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
         )}
@@ -181,6 +193,19 @@ const herdrHint = async ($: Call) => {
   $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /img --open <path>.')
 }
 
+// `/img fold|unfold` and `/ecm fold|unfold`: every picture, no click needed.
+const setFold = async ($: Call, isFold: boolean) => {
+  await update($, folded, (): Record<string, boolean> => (isFold ? { '*': true } : {}))
+
+  return `pictures ${isFold ? 'folded' : 'unfolded'}`
+}
+
+// `labels` also lives in $.store, read at session start.
+const setLabels = async ($: Call, isOn: boolean) => {
+  await update($, labels, () => isOn)
+  await $.store.set('labels', isOn)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -188,6 +213,13 @@ export const register: Register = on => {
       description: 'Show a picture (png, jpg, heic, ...) above the prompt',
       argumentHint: '<path> | --open <path> | fold | unfold | off',
     })
+    await $.command.register({
+      name: 'ecm',
+      description: 'ecm mods: fold | unfold pictures, labels on | off',
+      argumentHint: 'fold | unfold | labels on|off',
+    })
+    // A failed read leaves labels off; it never stops the rest of session.start.
+    if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
     await herdrHint($)
 
     return next(e)
@@ -198,6 +230,21 @@ export const register: Register = on => {
 
     return next(e)
   }).catch(($, e, next) => next(e)) // only a note-taker: never get in a Read's way
+
+  on('command.run', { command: 'ecm' }, async ($, e) => {
+    const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+    const [word, rest] = e.args.trim().split(/\s+/)
+
+    if (word === 'fold' || word === 'unfold') return say(await setFold($, word === 'fold'))
+    if (word === 'labels' && (rest === 'on' || rest === 'off')) {
+      await setLabels($, rest === 'on')
+
+      return say(`labels ${rest}`)
+    }
+    if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
+
+    return say('usage: /ecm fold | unfold | labels on|off')
+  })
 
   // Manual: /img <path> pins a picture above the prompt, /img off hides it.
   on('command.run', { command: 'img' }, async ($, e) => {
@@ -211,11 +258,7 @@ export const register: Register = on => {
       return say('img: hidden')
     }
     // Where a click cannot reach the fold buttons: fold or unfold every picture.
-    if (arg === 'fold' || arg === 'unfold') {
-      await update($, folded, (): Record<string, boolean> => (arg === 'fold' ? { '*': true } : {}))
-
-      return say(`img: pictures ${arg}ed`)
-    }
+    if (arg === 'fold' || arg === 'unfold') return say(`img: ${await setFold($, arg === 'fold')}`)
 
     if (arg === '--open' || arg.startsWith('--open ')) {
       const target = await expand($, arg.slice(6).trim().replace(/^(['"])(.*)\1$/, '$2'))
@@ -248,12 +291,12 @@ export const register: Register = on => {
     const { Box, Button } = ui
     const rec = await read($, folded)
     // The fold line and the hide button take one row between them.
-    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1))
+    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path, hotkey: 'f' }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1))
 
     return (
       <Box flexDirection="column">
         {rows}
-        <Button key="hide" label="Hide picture" onPress={() => update($, shown, () => null)} />
+        <Button key="hide" label="Hide picture [h]" hotkey="h" onPress={() => update($, shown, () => null)} />
       </Box>
     )
   })
@@ -321,6 +364,43 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {await next(e)}
         {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS)}
+      </Box>
+    )
+  })
+
+  // The engine's rows start with a blank line, so the label gets the same margin.
+  // Labels: tell the person's own prompts from Claude's text. Only the label is
+  // added; the engine's row (`next`) is drawn as it was, text and all.
+  // ponytail: fixed colours and words; a userConfig option if anyone asks.
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    // Only what the person typed: not a notification, another session or a trigger.
+    if (e.props.origin.kind !== 'composer' || !(await read($, labels))) return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+
+    return (
+      <Box>
+        <Box marginTop={1}>
+          <Text color="cyan" bold>{LABEL_YOU}</Text>
+        </Box>
+        <Box flexGrow={1} flexShrink={1}>{await next(e)}</Box>
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    if (e.props.isSummary === true || !(await read($, labels))) return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+    // The first block of a reply carries the word; the rest are indented alike.
+    const label = e.props.isFirstOfReply ? LABEL_CLAUDE : ' '.repeat(LABEL_CLAUDE.length)
+
+    return (
+      <Box>
+        <Box marginTop={1}>
+          <Text color="magenta" bold>{label}</Text>
+        </Box>
+        <Box flexGrow={1} flexShrink={1}>{await next(e)}</Box>
       </Box>
     )
   })

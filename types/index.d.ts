@@ -6,6 +6,8 @@ declare module 'claude-code' {
       shown: Shaped<Shown | null>
       // Folded pictures by key; '*' stands for every picture not named.
       folded: Shaped<Record<string, boolean>>
+      // Whether you/claude labels are drawn; also kept in $.store across sessions.
+      labels: Shaped<boolean>
     }
   }
 }

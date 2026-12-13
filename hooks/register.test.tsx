@@ -181,6 +181,7 @@ test('inside Herdr without the override, a toast says how to turn pictures on', 
   const toasts: string[] = []
   on('command.register', () => ({ value: { command: 'img' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: undefined }))
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
 
@@ -284,4 +285,136 @@ test('a fold kept by earlier code is read, one of another shape is not', async (
   const other = await $.ui.mount(RESULT)
   expect(await other.find({ type: 'Image' })).toBeDefined()
   await other.unmount()
+})
+
+const USER = {
+  plugin: 'ecm',
+  surface: 'terminal',
+  component: 'UserMessage',
+  props: { text: 'hello', origin: { kind: 'composer' }, isExpanded: true },
+} as const
+
+const REPLY = {
+  plugin: 'ecm',
+  surface: 'terminal',
+  component: 'AssistantMessage',
+  props: { text: 'hi', isFirstOfReply: true },
+} as const
+
+// Mount a row, read the texts it draws in order, unmount.
+const rowTexts = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row: unknown) => {
+  const ui = (await $.ui.mount(row as never)) as {
+    findAll: (q: { type: string }) => Promise<{ text?: string }[]>
+    unmount: () => Promise<void>
+  }
+  const found = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  await ui.unmount()
+
+  return found
+}
+
+test('labels are off until asked, then tell your text from Claude\'s', async ($, on) => {
+  engineRow(on)
+  let stored: unknown
+  on('command.register', () => ({ value: { command: 'ecm' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: stored }))
+  on('store.set', (_, e) => {
+    stored = e.value
+
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const run = (args: string) =>
+    $.command.run({
+      command: 'ecm',
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 100 },
+    })
+
+  // Off by default: the engine's row alone.
+  expect(await rowTexts($, USER)).toEqual(['engine'])
+
+  expect((await run('labels on')).text).toBe('labels on')
+  expect(stored).toBe(true) // kept across sessions
+
+  expect(await rowTexts($, USER)).toEqual(['you    ', 'engine']) // label added, row kept
+  expect(await rowTexts($, REPLY)).toEqual(['claude ', 'engine'])
+
+  // The next block of a reply is indented alike; a summary is left alone.
+  expect(await rowTexts($, { ...REPLY, props: { text: 'more', isFirstOfReply: false } })).toEqual(['       ', 'engine'])
+  expect(await rowTexts($, { ...REPLY, props: { text: 's', isFirstOfReply: true, isSummary: true } })).toEqual(['engine'])
+
+  // Only what the person typed: a notification or another session is not labelled.
+  for (const origin of [{ kind: 'task-notification' }, { kind: 'peer' }, { kind: 'scheduled-trigger' }] as const) {
+    expect(await rowTexts($, { ...USER, props: { ...USER.props, origin } })).toEqual(['engine'])
+  }
+
+  expect((await run('labels')).text).toMatch(/labels are on/)
+  expect((await run('labels off')).text).toBe('labels off')
+  expect(stored).toBe(false)
+  expect(await rowTexts($, USER)).toEqual(['engine'])
+  expect((await run('nonsense')).text).toMatch(/usage/)
+})
+
+test('labels saved by an earlier session are on at the start', async ($, on) => {
+  engineRow(on)
+  on('command.register', () => ({ value: { command: 'ecm' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: true }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect(await rowTexts($, USER)).toEqual(['you    ', 'engine'])
+})
+
+test('/ecm fold and unfold act like /img fold and unfold; the band has hotkeys', async ($, on) => {
+  engineRow(on)
+  on('command.register', () => ({ value: { command: 'ecm' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const run = (command: string, args: string) =>
+    $.command.run({
+      command,
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 100 },
+    })
+
+  expect((await run('ecm', 'fold')).text).toBe('pictures folded')
+  let ui = await $.ui.mount(RESULT)
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  await ui.unmount()
+
+  expect((await run('ecm', 'unfold')).text).toBe('pictures unfolded')
+  ui = await $.ui.mount(RESULT)
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the band\'s fold and hide buttons take a hotkey; the rows in the transcript cannot', async ($, on) => {
+  engineRow(on)
+  on('command.register', () => ({ value: { command: 'img' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: undefined }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({
+    command: 'img',
+    args: '/x/a.png',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 100 },
+  })
+
+  const band = await $.ui.mount(BAND)
+  expect((await band.find({ type: 'Button', key: 'fold:band' }))?.props.hotkey).toBe('f')
+  expect((await band.find({ type: 'Button', key: 'fold:band' }))?.props.label).toBe('▾ a.png 800x400 — fold [f]')
+  expect((await band.find({ type: 'Button', key: 'hide' }))?.props.hotkey).toBe('h')
+  await band.unmount()
+
+  // A transcript row is not a site that holds the focus: no hotkey there.
+  const row = await $.ui.mount(RESULT)
+  expect((await row.find({ type: 'Button' }))?.props.hotkey).toBeUndefined()
+  await row.unmount()
 })
