@@ -24,24 +24,24 @@ claude plugin install ecm --marketplace eatnows/eatnows-claude-mod
 
 Claude Code 2.1.275 이상이 필요합니다(한 줄 설치). 2.1.346 에서 개발·시험했습니다.
 
-## 그림 표시 (`/img`)
+## 그림 표시 (`/ecm img`)
 
 데스크탑 앱은 대화 속 이미지를 보여 주지만 터미널은 못 보여 줍니다. 이 기능은 그림을 그릴 수 있는
 터미널(Ghostty, kitty)에서 대화창 안에 실제 픽셀로 그려 줍니다.
 
 - **Claude 가 읽은 이미지**(`Read` 로 png/jpg/gif/webp 를 읽을 때)가 결과 줄 아래에 나옵니다.
 - **답변 속 이미지 경로**(`/절대/경로.png`, `~/shot.jpg`)는 파일이 실제로 있으면 그 답변 아래에 나옵니다.
-- **`/img <경로>`** 는 프롬프트 위에 그림을 고정합니다.
+- **`/ecm img <경로>`** 는 프롬프트 위에 그림을 고정합니다.
 - 모든 그림에 한 줄 **접기** 버튼이 있습니다(`▾ 이름 800x400 — fold` / `▸ 이름 800x400 — expand`).
 
 Claude Code 가 그리는 기존 줄은 그대로 두고 그림만 덧붙입니다. 그림이 안 그려지는 환경에서는 대체 글자에
-파일 여는 법(`/img --open <경로>`)이 나옵니다.
+파일 여는 법(`/ecm img --open <경로>`)이 나옵니다.
 
 ### 요구사항
 
 - 그림을 그리는 터미널: Ghostty, kitty (iTerm2 3.5+ 전체화면 렌더링, `allow-passthrough` 를 켠 tmux 도 Claude Code 의
   `Image` 지원 범위). 그 밖에는 대체 글자가 나옵니다.
-- png 가 아닌 그림(jpg, gif, webp, heic)을 바꾸거나 `/img --open` 을 쓰려면 macOS 가 필요합니다(기본 `sips`, `open` 사용).
+- png 가 아닌 그림(jpg, gif, webp, heic)을 바꾸거나 `/ecm img --open` 을 쓰려면 macOS 가 필요합니다(기본 `sips`, `open` 사용).
   2 MiB 이하 PNG 는 둘 다 필요 없습니다.
 - **Herdr 안에서는 `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` 로 Claude Code 를 시작해야 합니다**(아래).
 
@@ -51,11 +51,11 @@ Claude Code 가 그리는 기존 줄은 그대로 두고 그림만 덧붙입니�
 | --- | --- |
 | Claude 에게 이미지 파일 읽기를 시킴 | `Read` 결과 아래(또는 접힌 "Read n files" 줄 아래)에 그림 |
 | Claude 가 답변에 이미지 경로를 씀 | 그 답변 아래에 그림 |
-| `/img ~/Pictures/a.png` | 프롬프트 위에 그림, `/img off` 또는 `Hide picture` 버튼으로 닫기 |
+| `/ecm img ~/Pictures/a.png` | 프롬프트 위에 그림, `/ecm img off` 또는 `Hide picture` 버튼으로 닫기 |
 | 그림의 접기 줄을 누름 | 그 한 줄로 접힘, 다시 누르면 펼침 |
-| `/ecm fold` · `/ecm unfold` (또는 `/img fold` · `/img unfold`) | 클릭 없이 모든 그림 접기·펼치기 |
-| `/img` band 에서 `f` · `h` | 접기 / 숨기기: 먼저 band 에 포커스(클릭하거나 `ctrl+x` 다음 `tab`) |
-| `/img --open /절대/a.png` | 기본 앱(미리보기)으로 열기 |
+| `/ecm fold` · `/ecm unfold` | 클릭 없이 모든 그림 접기·펼치기 |
+| 그림 band(`/ecm img`)에서 `f` · `h` | 접기 / 숨기기: 먼저 band 에 포커스(클릭하거나 `ctrl+x` 다음 `tab`) |
+| `/ecm img --open /절대/a.png` | 기본 앱(미리보기)으로 열기 |
 
 그림은 기본이 펼침입니다. 접힘 상태는 세션 동안 유지되고 모드를 다시 불러와도 남습니다.
 

@@ -25,7 +25,7 @@ The mod is active in that session at once, and in every session you start after.
 
 Requires Claude Code 2.1.275 or later (one-line install); developed and tested on 2.1.346.
 
-## Pictures (`/img`)
+## Pictures (`/ecm img`)
 
 The desktop app shows the pictures in a conversation; the terminal does not. This feature draws them
 as real pixels, right in the transcript, in terminals that can (Ghostty, kitty):
@@ -33,17 +33,17 @@ as real pixels, right in the transcript, in terminals that can (Ghostty, kitty):
 - **Images Claude reads** (the `Read` tool on a png/jpg/gif/webp) appear under the result row.
 - **Picture paths in Claude's replies** (`/abs/chart.png`, `~/shot.jpg`) appear under that reply,
   when the file exists.
-- **`/img <path>`** pins a picture above the prompt.
+- **`/ecm img <path>`** pins a picture above the prompt.
 - Every picture has a one-line **fold** button (`▾ name 800x400 — fold` / `▸ name 800x400 — expand`).
 
 The rows Claude Code draws stay as they are; the mod only adds the picture. Where a picture cannot
-be drawn, its text stand-in says how to open the file (`/img --open <path>`).
+be drawn, its text stand-in says how to open the file (`/ecm img --open <path>`).
 
 ### Requirements
 
 - A terminal that draws pictures: Ghostty or kitty (iTerm2 3.5+ in fullscreen rendering, or tmux with
   `allow-passthrough`, per Claude Code's own `Image` support). Elsewhere you get the text stand-in.
-- macOS for converting non-PNG pictures (jpg, gif, webp, heic) and for `/img --open`: both use the
+- macOS for converting non-PNG pictures (jpg, gif, webp, heic) and for `/ecm img --open`: both use the
   built-in `sips` and `open`. A PNG up to 2 MiB needs neither.
 - **Inside Herdr, start Claude Code with `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`** (below).
 
@@ -53,11 +53,11 @@ be drawn, its text stand-in says how to open the file (`/img --open <path>`).
 | --- | --- |
 | Ask Claude to read an image file | the picture under the `Read` result (or under the folded "Read n files" line) |
 | Claude writes a picture's path in a reply | the picture under that reply |
-| `/img ~/Pictures/a.png` | the picture above the prompt; `/img off` or the `Hide picture` button closes it |
+| `/ecm img ~/Pictures/a.png` | the picture above the prompt; `/ecm img off` or the `Hide picture` button closes it |
 | Press a picture's fold line | the picture folds to that one line; press again to unfold |
-| `/ecm fold` · `/ecm unfold` (or `/img fold` · `/img unfold`) | fold or unfold every picture, no click needed |
-| `f` · `h` on the `/img` band | fold / hide it: focus the band first (click it, or `ctrl+x` then `tab`) |
-| `/img --open /abs/a.png` | opens the file in your default app (Preview) |
+| `/ecm fold` · `/ecm unfold` | fold or unfold every picture, no click needed |
+| `f` · `h` on the picture band (`/ecm img`) | fold / hide it: focus the band first (click it, or `ctrl+x` then `tab`) |
+| `/ecm img --open /abs/a.png` | opens the file in your default app (Preview) |
 
 Pictures are open by default. Fold state is kept in the session and survives a mod reload.
 

@@ -36,15 +36,15 @@ const read = (on: On, base64 = PNG) => {
   on('fs.stat', () => ({ value: { kind: 'file', size: 1000, mtimeMs: 1, isLink: false } }))
 }
 
-test('/img pins the picture, fitted to the band', async ($, on) => {
-  on('command.register', () => ({ value: { command: 'img' } }))
+test('/ecm img pins the picture, fitted to the band', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   read(on)
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ran = await $.command.run({
-    command: 'img',
-    args: '/x/a.png',
+    command: 'ecm',
+    args: 'img /x/a.png',
     origin: { kind: 'composer' },
     presentation: { isFullscreen: false, columns: 100 },
   })
@@ -146,12 +146,12 @@ test('where the picture cannot be drawn, the alt says how to open it', async ($,
 
   // The path with a space is not one path in the text; the other one is.
   expect((await ui.find({ type: 'Image' }))?.props.alt).toBe(
-    '[img: chart.png 800x400 · /img --open /tmp/chart.png]',
+    '[img: chart.png 800x400 · /ecm img --open /tmp/chart.png]',
   )
   await ui.unmount()
 })
 
-test('/img --open opens a picture by absolute path and nothing else', async ($, on) => {
+test('/ecm img --open opens a picture by absolute path and nothing else', async ($, on) => {
   const opened: (readonly string[])[] = []
   on('process.run', (_, e) => {
     opened.push(e.argv)
@@ -161,8 +161,8 @@ test('/img --open opens a picture by absolute path and nothing else', async ($, 
   on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }))
   const run = (args: string) =>
     $.command.run({
-      command: 'img',
-      args,
+      command: 'ecm',
+      args: `img ${args}`,
       origin: { kind: 'composer' },
       presentation: { isFullscreen: false, columns: 100 },
     })
@@ -179,7 +179,7 @@ test('/img --open opens a picture by absolute path and nothing else', async ($, 
 
 test('inside Herdr without the override, a toast says how to turn pictures on', async ($, on) => {
   const toasts: string[] = []
-  on('command.register', () => ({ value: { command: 'img' } }))
+  on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('store.get', () => ({ value: undefined }))
   on('ui.toast', (_, e) => {
@@ -235,21 +235,21 @@ test('a press folds a Read picture to one line and unfolds it', async ($, on) =>
   await ui.unmount()
 })
 
-test('/img fold and /img unfold reach every picture, and the band folds too', async ($, on) => {
+test('/ecm fold and /ecm unfold reach every picture, and the band folds too', async ($, on) => {
   engineRow(on)
-  on('command.register', () => ({ value: { command: 'img' } }))
+  on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   read(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const run = (args: string) =>
     $.command.run({
-      command: 'img',
+      command: 'ecm',
       args,
       origin: { kind: 'composer' },
       presentation: { isFullscreen: false, columns: 100 },
     })
 
-  await run('/x/a.png')
+  await run('img /x/a.png')
   const band = await $.ui.mount(BAND)
   await band.press({ key: 'fold:band' })
   expect(await band.find({ type: 'Image' })).toBeUndefined()
@@ -376,7 +376,7 @@ test('labels saved by an earlier session are on at the start', async ($, on) => 
   expect(await rowTexts($, USER)).toEqual(['you    ', 'engine'])
 })
 
-test('/ecm fold and unfold act like /img fold and unfold; the band has hotkeys', async ($, on) => {
+test('/ecm fold and unfold fold and unfold every picture; the band has hotkeys', async ($, on) => {
   engineRow(on)
   on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -403,14 +403,14 @@ test('/ecm fold and unfold act like /img fold and unfold; the band has hotkeys',
 
 test('the band\'s fold and hide buttons take a hotkey; the rows in the transcript cannot', async ($, on) => {
   engineRow(on)
-  on('command.register', () => ({ value: { command: 'img' } }))
+  on('command.register', () => ({ value: { command: 'ecm' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('store.get', () => ({ value: undefined }))
   read(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({
-    command: 'img',
-    args: '/x/a.png',
+    command: 'ecm',
+    args: 'img /x/a.png',
     origin: { kind: 'composer' },
     presentation: { isFullscreen: false, columns: 100 },
   })
@@ -870,9 +870,9 @@ test('/ecm copy last and image', async ($, on) => {
   expect((await runEcm($, 'copy last')).text).toMatch(/^copied the last reply \(17 characters\)/)
   expect(w.copied.at(-1)).toBe('plain last answer')
 
-  // Image: none seen yet, then the one /img shows, as PNG bytes to a temp file and osascript.
+  // Image: none seen yet, then the one /ecm img shows, as PNG bytes to a temp file and osascript.
   expect((await runEcm($, 'copy image')).text).toBe('no picture seen yet')
-  await runEcm($, '/x/a.png', 'img')
+  await runEcm($, 'img /x/a.png')
   expect((await runEcm($, 'copy image')).text).toBe('copied image')
   expect(ran.find(argv => argv[0] === 'osascript')?.slice(1)).toEqual([
     '-e',
@@ -1176,4 +1176,24 @@ test('a bubble follows its row: three flow rows, bars and lines sized by their n
     // The two thin top and bottom lines are drawn in full.
     expect(texts.filter(t => t.text?.startsWith('─')).map(t => t.text?.length)).toEqual([500, 500])
   }
+})
+
+test('/ecm img with no argument says how to use it and what is pinned; there is no /img command', async ($, on) => {
+  const registered: string[] = []
+  on('command.register', (_, e) => {
+    registered.push(e.name)
+
+    return { value: { command: e.name } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('store.get', () => ({ value: undefined }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect(registered).toEqual(['ecm']) // the pictures live under /ecm img now
+  expect((await runEcm($, 'img')).text).toBe('usage: /ecm img <path> | --open <path> | off')
+  await runEcm($, 'img /x/a.png')
+  expect((await runEcm($, 'img')).text).toBe('usage: /ecm img <path> | --open <path> | off (showing a.png)')
+  expect((await runEcm($, 'img off')).text).toBe('img: hidden')
+  expect((await runEcm($, 'img /x/a.png')).text).toBe('img: [img: a.png 800x400 · /ecm img --open /x/a.png]')
 })

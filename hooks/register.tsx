@@ -117,7 +117,7 @@ const altFor = (path?: string, size?: Pic) => {
   const quoted = /\s/.test(path) ? `"${path}"` : path
   const dims = size === undefined ? '' : ` ${size.width}x${size.height}`
 
-  return `[img: ${path.split('/').pop()}${dims} · /img --open ${quoted}]`
+  return `[img: ${path.split('/').pop()}${dims} · /ecm img --open ${quoted}]`
 }
 
 const isFolded = (rec: Record<string, boolean>, key: string) => rec[key] ?? rec['*'] ?? false
@@ -298,7 +298,7 @@ const herdrHint = async ($: Call) => {
   // A failed read means "not in Herdr": never let a hint stop session.start.
   if ((await $.env.get('HERDR_ENV').catch(() => undefined)) !== '1') return
   if ((await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES').catch(() => undefined)) !== undefined) return
-  $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /img --open <path>.')
+  $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /ecm img --open <path>.')
 }
 
 // The fenced code blocks of a markdown text, their bodies only: no fence lines,
@@ -387,7 +387,7 @@ const lastReply = async ($: Call, hasCode = false) => {
   return undefined
 }
 
-// `/img fold|unfold` and `/ecm fold|unfold`: every picture, no click needed.
+// `/ecm fold|unfold`: every picture, no click needed.
 const setFold = async ($: Call, isFold: boolean) => {
   await update($, folded, (): Record<string, boolean> => (isFold ? { '*': true } : {}))
 
@@ -571,17 +571,52 @@ const setBubbles = async ($: Call, isOn: boolean) => {
   await $.store.set('bubbles', isOn)
 }
 
+// `/ecm img <path>` pins a picture above the prompt, `/ecm img off` hides it, `/ecm img --open <path>`
+// opens the file in the default app. `arg` is what follows `img`.
+const imgCommand = async ($: Call, raw: string) => {
+  const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+  const arg = raw.trim().replace(/^(['"])(.*)\1$/, '$2')
+
+  if (arg === '') {
+    const box = await read($, shown)
+
+    return say(`usage: /ecm img <path> | --open <path> | off${box === null ? '' : ` (showing ${(box.path ?? '').split('/').pop()})`}`)
+  }
+  if (arg === 'off') {
+    await update($, shown, () => null)
+
+    return say('img: hidden')
+  }
+  if (arg === '--open' || arg.startsWith('--open ')) {
+    const target = await expand($, arg.slice(6).trim().replace(/^(['"])(.*)\1$/, '$2'))
+    // `open` runs whatever the path is: only an absolute path to a picture.
+    if (!target.startsWith('/') || !OPENABLE.test(target)) {
+      return say('usage: /ecm img --open <absolute path to a png/jpg/gif/webp/heic>')
+    }
+    const stat = await $.fs.stat(target).catch(() => null)
+    if (stat === null || stat.kind !== 'file') return say(`img: no such file: ${target}`)
+    const ran = await $.process.run(['open', target]).catch(() => null)
+
+    return say(ran !== null && ran.exitCode === 0 ? `img: opened ${target}` : `img: open failed: ${target}`)
+  }
+
+  const path = await expand($, arg)
+  const pic = await toPng($, { path }).catch(() => null)
+  if (pic === null) return say(`img: not a picture I can show: ${path}`)
+
+  lastPicture = pic
+  const box: Shown = { ...pic, path }
+  await update($, shown, () => box)
+
+  return say(`img: ${altFor(path, pic)}`)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'img',
-      description: 'Show a picture (png, jpg, heic, ...) above the prompt',
-      argumentHint: '<path> | --open <path> | fold | unfold | off',
-    })
-    await $.command.register({
       name: 'ecm',
-      description: 'ecm mods: fold | unfold pictures, labels, bubbles, quote, copy',
-      argumentHint: 'fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image',
+      description: 'ecm mods: pictures (img, fold, unfold), labels, bubbles, quote, copy',
+      argumentHint: 'img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
@@ -610,6 +645,7 @@ export const register: Register = on => {
     const [word, rest, third] = e.args.trim().split(/\s+/)
 
     if (word === 'fold' || word === 'unfold') return say(await setFold($, word === 'fold'))
+    if (word === 'img') return imgCommand($, e.args.trim().slice(3).trim())
     if (word === 'labels' && (rest === 'on' || rest === 'off')) {
       await setLabels($, rest === 'on')
 
@@ -672,45 +708,7 @@ export const register: Register = on => {
     if (word === 'bubbles') return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'} (/ecm bubbles on|off)`)
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image')
-  })
-
-  // Manual: /img <path> pins a picture above the prompt, /img off hides it.
-  on('command.run', { command: 'img' }, async ($, e) => {
-    const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
-    const arg = e.args.trim().replace(/^(['"])(.*)\1$/, '$2')
-
-    if (arg === '') return say('usage: /img <path> | --open <path> | fold | unfold | off')
-    if (arg === 'off') {
-      await update($, shown, () => null)
-
-      return say('img: hidden')
-    }
-    // Where a click cannot reach the fold buttons: fold or unfold every picture.
-    if (arg === 'fold' || arg === 'unfold') return say(`img: ${await setFold($, arg === 'fold')}`)
-
-    if (arg === '--open' || arg.startsWith('--open ')) {
-      const target = await expand($, arg.slice(6).trim().replace(/^(['"])(.*)\1$/, '$2'))
-      // `open` runs whatever the path is: only an absolute path to a picture.
-      if (!target.startsWith('/') || !OPENABLE.test(target)) {
-        return say('usage: /img --open <absolute path to a png/jpg/gif/webp/heic>')
-      }
-      const stat = await $.fs.stat(target).catch(() => null)
-      if (stat === null || stat.kind !== 'file') return say(`img: no such file: ${target}`)
-      const ran = await $.process.run(['open', target]).catch(() => null)
-
-      return say(ran !== null && ran.exitCode === 0 ? `img: opened ${target}` : `img: open failed: ${target}`)
-    }
-
-    const path = await expand($, arg)
-    const pic = await toPng($, { path }).catch(() => null)
-    if (pic === null) return say(`img: not a picture I can show: ${path}`)
-
-    lastPicture = pic
-    const box: Shown = { ...pic, path }
-    await update($, shown, () => box)
-
-    return say(`img: ${altFor(path, pic)}`)
+    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image')
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

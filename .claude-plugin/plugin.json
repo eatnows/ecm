@@ -1,7 +1,7 @@
 {
   "name": "ecm",
   "version": "0.2.0",
-  "description": "Claude Code mod collection by eatnows. Currently: picture display in the terminal (/img), foldable.",
+  "description": "Claude Code mod collection by eatnows. Currently: picture display in the terminal (/ecm img), foldable.",
   "author": {
     "name": "eatnows",
     "url": "https://github.com/eatnows"
