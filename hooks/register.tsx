@@ -63,14 +63,25 @@ const LABEL_CLAUDE = 'claude '
 const MIN_BUBBLE_COLUMNS = 40
 // One design language for what is Claude's and what is yours. Claude is Claude's signature
 // orange; you are a neutral mid grey (both read on a dark and a light terminal). Claude's text
-// is marked by a bold bar, BAR_CHAR (a heavy vertical line, drawn by the terminal itself, no font
-// involved): the quote line down a reply when bubbles are off, the left edge of Claude's bubble
-// when they are on; your bubble has the same bar as its right edge. The labels, the quote line
-// and both bubbles use these two colours and this one bar. It is a line character, centred in
-// its cell like the thin lines of the rectangle, so it joins them without a gap (see `frameOf`).
+// is marked by a bold bar: the quote line down a reply when bubbles are off, the left edge of
+// Claude's bubble when they are on; your bubble has the same bar as its right edge. The labels,
+// the quote line and both bubbles use these two colours and this one bar.
 const CLAUDE_COLOR = '#D97757'
 const USER_COLOR = '#8A8A8A'
-const BAR_CHAR = '┃'
+// How thick the bar is: 2 is a full cell, 1 a heavy line, about a tenth of a cell. A line is as
+// heavy as a box-drawing line gets, so a thicker bar has to be a block. Both are drawn by the
+// terminal itself, so no font is involved, and both join the rectangle's thin lines without a gap
+// and end on the rows of the top and bottom lines (see `frameOf`).
+const BAR_THICKNESS: 1 | 2 = 2
+const BAR =
+  BAR_THICKNESS === 2
+    ? // A full block, capped by a half block so it ends at the middle of the top and bottom rows.
+      // The top corner is the lower half (its top edge is the middle of the row, level with the
+      // line that leaves it) and the bottom corner the upper half.
+      { body: '█', top: '▄', bottom: '▀' }
+    : // A heavy vertical line; its corners (┎ ┖ on the left, ┒ ┚ on the right) carry the thin line.
+      { body: '┃', top: '', bottom: '' }
+const BAR_CHAR = BAR.body
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
@@ -405,18 +416,19 @@ const bubbleWidth = (text: string, cap: number) =>
 type Place = { top?: number; bottom?: number; left?: number; right?: number; width?: number; height?: number }
 
 // A bubble's plain rectangle, drawn from `absolute` pieces laid over a borderless Box (the Box has
-// no border of its own to leave out one side). One side has no thin line: the bold bar, BAR_CHAR,
-// stands there, so no line doubles it. The other three sides are thin lines with square corners.
-// Only box-drawing characters, which the terminal draws itself, so no font is involved.
-//    ┎──────┐        ┌──────┒
-//    ┃ text │        │ text ┃
-//    ┖──────┘        └──────┚
-// The bar and its two corners are all line characters, drawn through the middle of their cell,
-// and the corners (┎ ┖ ┒ ┚: a heavy vertical with a thin horizontal) hand over to the thin top
-// and bottom lines in the same cell. So there is no gap where the bar meets them, and the bar
-// begins and ends at the middle of the top and bottom rows, exactly where those lines run. (A half
-// block, ▌, fills half a cell and leaves half a cell of gap beside the line, and, being full
-// height, sticks out half a row past it.)
+// no border of its own to leave out one side). One side has no thin line: the bold bar stands
+// there, so no line doubles it. The other three sides are thin lines with square corners. Only
+// box-drawing and block characters, which the terminal draws itself, so no font is involved.
+//    ▄──────┐        ┌──────▄          ┎──────┐        ┌──────┒
+//    █ text │        │ text █          ┃ text │        │ text ┃
+//    ▀──────┘        └──────▀          ┖──────┘        └──────┚
+//       BAR_THICKNESS 2                       BAR_THICKNESS 1
+// A thin line runs through the middle of its row. The bar has to meet it with no gap and end where
+// it runs, not half a row past it. A full block fills its cell edge to edge, so the line starts
+// right at its edge; a half block (▌) fills only half a cell and left half a cell of gap. The end
+// cells are the lower half block on the top row and the upper half block on the bottom row: each
+// stops at the middle of the row, and the line leaves the block level with its flat edge. (With
+// a heavy line the same is done by corner characters that carry the thin line.)
 const frameOf = ({ Box, Text }: Elements, color: string, barOnLeft: boolean) => {
   const piece = (place: Place, text: string, hidden = false) => (
     <Box position="absolute" {...place} {...(hidden ? { overflow: 'hidden' as const } : {})}>
@@ -425,11 +437,14 @@ const frameOf = ({ Box, Text }: Elements, color: string, barOnLeft: boolean) => 
   )
   const far = barOnLeft ? { right: 0 } : { left: 0 }
   const barSide = barOnLeft ? { left: 0 } : { right: 0 }
+  // Corners of the bar: the half blocks of the block bar, or the heavy line's own corners.
+  const top = BAR.top || (barOnLeft ? '┎' : '┒')
+  const bottom = BAR.bottom || (barOnLeft ? '┖' : '┚')
 
   return [
     piece({ ...barSide, top: 1, bottom: 1, width: 1 }, `${BAR_CHAR}\n`.repeat(400), true),
-    piece({ ...barSide, top: 0 }, barOnLeft ? '┎' : '┒'),
-    piece({ ...barSide, bottom: 0 }, barOnLeft ? '┖' : '┚'),
+    piece({ ...barSide, top: 0 }, top),
+    piece({ ...barSide, bottom: 0 }, bottom),
     piece({ top: 0, left: 1, right: 1, height: 1 }, '─'.repeat(500), true),
     piece({ bottom: 0, left: 1, right: 1, height: 1 }, '─'.repeat(500), true),
     piece({ ...far, top: 1, bottom: 1, width: 1 }, '│\n'.repeat(400), true),
@@ -860,7 +875,7 @@ export const register: Register = on => {
 
   // Bubbles: the person's own text on the right, Claude's on the left, each a plain
   // rectangle with a bold bar for one edge and no line on that side: Claude's bar is on the
-  // left, orange (BAR_CHAR), yours on the right, grey (its mirror). The rectangle is drawn by
+  // left, orange, yours on the right, grey (the same bar). The rectangle is drawn by
   // `frameOf` over a borderless Box, and the padding leaves the bar and the line room. The
   // engine's blank row above a message is cancelled by a negative margin so the text sits on
   // the first row inside. There is no maxWidth: a fixed spacer takes the far side's share and
