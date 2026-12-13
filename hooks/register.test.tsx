@@ -307,9 +307,9 @@ const rowTexts = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
     findAll: (q: { type: string }) => Promise<{ text?: string }[]>
     unmount: () => Promise<void>
   }
-  // The quote line and a bubble's frame and bar (box-drawing characters and ▌ ▐ only) are decoration,
+  // The quote line and a bubble's frame and bar (box-drawing characters only) are decoration,
   // not one of the row's texts; a text of blanks (a label's indent) is still one.
-  const isDecoration = (text?: string) => /^[ \n]*[─│┌┐└┘▌▐][ ─│┌┐└┘▌▐\n]*$/.test(text ?? '')
+  const isDecoration = (text?: string) => /^[ \n]*[─│┃┌┐└┘┎┒┖┚][ ─│┃┌┐└┘┎┒┖┚\n]*$/.test(text ?? '')
   const found = (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(text => !isDecoration(text))
   await ui.unmount()
 
@@ -434,12 +434,22 @@ const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, ro
   const texts = await ui.findAll({ type: 'Text' })
   await ui.unmount()
   const frame = boxes.find(b => b.paddingY === 1)
-  const bar = texts.find(t => t.text?.startsWith('▌') || t.text?.startsWith('▐'))
+  const bar = texts.find(t => t.text?.startsWith('┃'))
+  // The bar's two corners: a heavy vertical with a thin horizontal, which join the thin top and bottom lines
+  // in the same cell (no gap) and end the bar at the middle of those rows, where the lines run.
+  const barCorners = texts.map(t => t.text).filter(text => text !== undefined && '┎┖┒┚'.includes(text)).sort()
+  const absolute = boxes.filter(b => b.position === 'absolute')
 
   return {
     color: texts.find(t => t.text?.startsWith('─'))?.props.color,
     bar: bar === undefined ? undefined : { char: bar.text?.[0], color: bar.props.color },
-    // The corners are on the side that has a line (the bar's side, ▌ left or ▐ right, has none).
+    barCorners,
+    // Two pieces fill rows 1 to h-2 (the bar and the far side's line); none runs the full height, which
+    // would stick out half a row past the lines. The bar's ends are its two corners (above), one cell each,
+    // at the top and bottom row, so for a one-line message (three rows) the bar is corner, ┃, corner.
+    fullHeight: absolute.filter(b => b.top === 0 && b.bottom === 0).length,
+    inner: absolute.filter(b => b.top === 1 && b.bottom === 1 && b.width === 1).length,
+    // The plain corners are on the side that has a line (the bar's side has none).
     corners: texts.some(t => t.text === '┐') ? 'right' : texts.some(t => t.text === '┌') ? 'left' : undefined,
     padLeft: frame?.paddingLeft ?? frame?.paddingX,
     padRight: frame?.paddingRight ?? frame?.paddingX,
@@ -477,19 +487,20 @@ test('bubbles: yours on the right, Claude\'s on the left, only when asked', asyn
   expect((await run('bubbles on')).text).toBe('bubbles on')
   expect(stored).toBe(true) // kept across sessions
 
-  // Yours: a thin grey rectangle with NO line on its right: the bold grey bar ▐ (the mirror of Claude's ▌)
-  // stands there, the whole height. Thin lines and corners (┌ └) on the other three sides. Pushed right,
+  // Yours: a thin grey rectangle with NO thin line on its right: the bold grey bar ┃ (the same bar as
+  // Claude's) stands there, with corners ┒ ┚ that join the thin top and bottom lines. Thin lines and
+  // corners (┌ └) on the other three sides. Pushed right,
   // a 30% spacer on its left, two cells of padding each side.
   expect(await bubbleOf($, user())).toEqual({
-    color: '#8A8A8A', bar: { char: '▐', color: '#8A8A8A' }, corners: 'left',
+    color: '#8A8A8A', bar: { char: '┃', color: '#8A8A8A' }, barCorners: ['┒', '┚'], fullHeight: 0, inner: 2, corners: 'left',
     padLeft: 2, padRight: 2, side: 'flex-end', spacer: '30%',
   })
 
-  // Claude's: orange, NO line on its left: the bold orange bar ▌ stands there. Lines and corners (┐ ┘) on
+  // Claude's: orange, NO thin line on its left: the bold orange bar ┃ stands there, with corners ┎ ┖. Lines and corners (┐ ┘) on
   // the other three sides. Pushed left; the spacer on its right sets the width. 'hi' is 2 cells + the mark (2)
   // + padding (4) = 8, so 100 - 8 = 92 are left over.
   expect(await bubbleOf($, reply('hi'))).toEqual({
-    color: '#D97757', bar: { char: '▌', color: '#D97757' }, corners: 'right',
+    color: '#D97757', bar: { char: '┃', color: '#D97757' }, barCorners: ['┎', '┖'], fullHeight: 0, inner: 2, corners: 'right',
     padLeft: 2, padRight: 2, side: 'flex-start', spacer: 92,
   })
   // Hangul is two cells a character: 4 + 6 = 10, so 90.
@@ -550,16 +561,16 @@ test('one design language: Claude is orange and yours is grey, in the labels, th
   await runEcm($, 'labels on')
   const claude = await colorsOf(replyRow('hi'))
   expect(claude.find(([text]) => text === 'claude ')?.[1]).toBe('#D97757')
-  expect(claude.find(([text]) => text?.startsWith('▌'))?.[1]).toBe('#D97757') // the quote line
+  expect(claude.find(([text]) => text?.startsWith('┃'))?.[1]).toBe('#D97757') // the quote line
   expect((await colorsOf(user)).find(([text]) => text === 'you    ')?.[1]).toBe('#8A8A8A')
 
-  // Bubbles on: Claude's bubble is orange with the same ▌ bar; yours is grey with its mirror ▐, the same grey.
+  // Bubbles on: Claude's bubble is orange with the bar ┃; yours is grey with the same bar, the same grey.
   await runEcm($, 'labels off')
   await runEcm($, 'bubbles on')
   const mine = await bubbleOf($, user)
   const hers = await bubbleOf($, { ...replyRow('hi'), viewport: { columns: 100, rows: 40 } })
-  expect([hers.color, hers.bar]).toEqual(['#D97757', { char: '▌', color: '#D97757' }])
-  expect([mine.color, mine.bar]).toEqual(['#8A8A8A', { char: '▐', color: '#8A8A8A' }])
+  expect([hers.color, hers.bar]).toEqual(['#D97757', { char: '┃', color: '#D97757' }])
+  expect([mine.color, mine.bar]).toEqual(['#8A8A8A', { char: '┃', color: '#8A8A8A' }])
 })
 
 // ---- copy -----------------------------------------------------------------
@@ -963,7 +974,7 @@ test('a saved glyph is restored at the start; a bad saved one is ignored', async
 
 // ---- quote line --------------------------------------------------------------
 
-// The line of a mounted reply: its Text (a column of ▌) and the Box that places it.
+// The line of a mounted reply: its Text (a column of ┃) and the Box that places it.
 const quoteOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row: unknown) => {
   const ui = (await $.ui.mount(row as never)) as {
     findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown>; text?: string }[]>
@@ -973,7 +984,7 @@ const quoteOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row
   const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
   await ui.unmount()
   // The quote line is the bar of a row that is not a bubble (a bubble's frame has vertical padding).
-  const bar = texts.find(t => t.text?.startsWith('▌'))
+  const bar = texts.find(t => t.text?.startsWith('┃'))
   const isBubble = boxes.some(b => b.paddingY === 1)
 
   return {
@@ -1033,7 +1044,7 @@ test('the quote line: a saved off is restored; bubbles take its place; labels si
   // Bubbles on: no line down the reply; Claude's bubble has the same bar as its left edge instead.
   await runEcm($, 'bubbles on')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
-  expect((await bubbleOf($, replyRow('hi'))).bar).toEqual({ char: '▌', color: '#D97757' }) // the bubble's left edge instead
+  expect((await bubbleOf($, replyRow('hi'))).bar).toEqual({ char: '┃', color: '#D97757' }) // the bubble's left edge instead
   await runEcm($, 'bubbles off')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
 

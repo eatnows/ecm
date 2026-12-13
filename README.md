@@ -110,13 +110,13 @@ claude ⏺ It is a screenshot of …
 ## Colours and the bar: one design language
 
 Claude's text is **Claude's signature orange** (`#D97757`) and yours is a **neutral grey** (`#8A8A8A`), both picked to
-read on a dark and a light terminal. Claude's text is also marked by a bold bar, `▌` (a left half block, drawn by the
-terminal itself, no font involved); your bubble has its mirror, `▐`. The labels, the quote line and the bubbles all use these same two colours and the
+read on a dark and a light terminal. Claude's text is also marked by a bold bar, `┃` (a heavy vertical line, drawn by the
+terminal itself, no font involved); your bubble has the same bar. The labels, the quote line and the bubbles all use these same two colours and the
 same bar, so they read as one design.
 
 ## Quote line (`/ecm quote`)
 
-An orange `▌` line down the left of every reply from Claude, like a markdown quote (`>`), so you can tell its text
+An orange `┃` line down the left of every reply from Claude, like a markdown quote (`>`), so you can tell its text
 from yours at a glance. It follows the reply's whole height, whatever the reply holds (lists, code blocks, wrapped
 lines); the text sits two cells to its right and the engine's row is drawn as before.
 
@@ -133,17 +133,17 @@ Your text on the right, Claude's on the left, like a chat app. The rows themselv
 and put inside a plain rectangle, so markdown, colours and code blocks stay (including the `❯` Claude Code puts before a
 line you typed).
 
-- **Claude's:** orange. The left edge is the bold `▌` bar (the same bar as the quote line); the top, bottom and right
+- **Claude's:** orange. The left edge is the bold `┃` bar (the same bar as the quote line); the top, bottom and right
   are thin lines.
-- **Yours:** grey. The right edge is the bold `▐` bar, the mirror of Claude's; the top, bottom and left are thin lines.
+- **Yours:** grey. The right edge is the same bold `┃` bar; the top, bottom and left are thin lines.
 - **No line on the bar's side:** the bar stands where that line would be, the whole height (top and bottom rows
   included), so the two never double up.
 
 ```
-▌──────────────┐        ┌──────────────▐
-▌ ⏺ Claude's    │        │ ❯ your         ▐
-▌   reply       │        │   message      ▐
-▌──────────────┘        └──────────────▐
+┎──────────────┐        ┌──────────────┒
+┃ ⏺ Claude's    │        │ ❯ your         ┃
+┃   reply       │        │   message      ┃
+┖──────────────┘        └──────────────┚
 ```
 
 - `/ecm bubbles on` · `/ecm bubbles off` · `/ecm bubbles` (shows the state). **Off by default**, and the
@@ -157,12 +157,15 @@ line you typed).
 - Narrower than 40 columns, bubbles are not drawn.
 
 How it is drawn, and the limits: Claude Code's `Box` can only draw a border on all four sides, so the rectangle is built
-from pieces laid over a borderless box: lines (`─ │`), square corners (`┌ ┐ └ ┘`) and the half blocks, all drawn by the
-terminal itself, so no font is involved. Claude Code draws its reply row at full width, so Claude's bubble width is
-*estimated* from the reply's text (wide characters such as Hangul count as two cells); a markdown table or an emoji the
-estimate misjudges may wrap inside its frame. A bubble has no fill colour or tail. The frame's rows add two to a
-message's height, and the blank row Claude Code puts above a message is cancelled with a negative margin. The half
-block fills half a cell, so the thin top and bottom lines start half a cell after the bar.
+from pieces laid over a borderless box: thin lines (`─ │`), square corners (`┌ ┐ └ ┘`) and, on the bar's side, the heavy
+vertical `┃` with corners that join it to the thin lines (`┎ ┖` for Claude, `┒ ┚` for you). All are box-drawing
+characters the terminal draws itself, so no font is involved. They are drawn through the middle of their cell, so the bar
+meets the thin top and bottom lines without a gap and begins and ends on the rows of those lines. The bar is a heavy
+line (about twice as thick as a thin one), not a block: if you want it chunkier, that is a one-character change.
+Claude Code draws its reply row at full width, so Claude's bubble width is *estimated* from the reply's text (wide
+characters such as Hangul count as two cells); a markdown table or an emoji the estimate misjudges may wrap inside its
+frame. A bubble has no fill colour or tail. The frame's rows add two to a message's height, and the blank row Claude
+Code puts above a message is cancelled with a negative margin.
 
 ## Copy (`/ecm copy`)
 

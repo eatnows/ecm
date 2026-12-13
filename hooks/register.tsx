@@ -63,14 +63,14 @@ const LABEL_CLAUDE = 'claude '
 const MIN_BUBBLE_COLUMNS = 40
 // One design language for what is Claude's and what is yours. Claude is Claude's signature
 // orange; you are a neutral mid grey (both read on a dark and a light terminal). Claude's text
-// is marked by a bold bar, BAR_CHAR (a left half block, drawn by the terminal itself, no font
+// is marked by a bold bar, BAR_CHAR (a heavy vertical line, drawn by the terminal itself, no font
 // involved): the quote line down a reply when bubbles are off, the left edge of Claude's bubble
-// when they are on; your bubble has its mirror, BAR_CHAR_RIGHT, as its right edge. The labels, the quote line and both bubbles use these two colours.
+// when they are on; your bubble has the same bar as its right edge. The labels, the quote line
+// and both bubbles use these two colours and this one bar. It is a line character, centred in
+// its cell like the thin lines of the rectangle, so it joins them without a gap (see `frameOf`).
 const CLAUDE_COLOR = '#D97757'
 const USER_COLOR = '#8A8A8A'
-const BAR_CHAR = '▌'
-// Its mirror, for your bubble's right edge: the same thickness on the other side.
-const BAR_CHAR_RIGHT = '▐'
+const BAR_CHAR = '┃'
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
@@ -405,13 +405,18 @@ const bubbleWidth = (text: string, cap: number) =>
 type Place = { top?: number; bottom?: number; left?: number; right?: number; width?: number; height?: number }
 
 // A bubble's plain rectangle, drawn from `absolute` pieces laid over a borderless Box (the Box has
-// no border of its own to leave out one side). One side has no line: the bold bar stands there,
-// the whole height of the bubble, top and bottom rows included, so no line doubles it. The other
-// three sides are thin lines with square corners; the top and bottom lines start next to the bar.
-// Only lines, corners and the half blocks, which the terminal draws itself, so no font is involved.
-//    ▌──────┐        ┌──────▐
-//    ▌ text │        │ text ▐
-//    ▌──────┘        └──────▐
+// no border of its own to leave out one side). One side has no thin line: the bold bar, BAR_CHAR,
+// stands there, so no line doubles it. The other three sides are thin lines with square corners.
+// Only box-drawing characters, which the terminal draws itself, so no font is involved.
+//    ┎──────┐        ┌──────┒
+//    ┃ text │        │ text ┃
+//    ┖──────┘        └──────┚
+// The bar and its two corners are all line characters, drawn through the middle of their cell,
+// and the corners (┎ ┖ ┒ ┚: a heavy vertical with a thin horizontal) hand over to the thin top
+// and bottom lines in the same cell. So there is no gap where the bar meets them, and the bar
+// begins and ends at the middle of the top and bottom rows, exactly where those lines run. (A half
+// block, ▌, fills half a cell and leaves half a cell of gap beside the line, and, being full
+// height, sticks out half a row past it.)
 const frameOf = ({ Box, Text }: Elements, color: string, barOnLeft: boolean) => {
   const piece = (place: Place, text: string, hidden = false) => (
     <Box position="absolute" {...place} {...(hidden ? { overflow: 'hidden' as const } : {})}>
@@ -419,9 +424,12 @@ const frameOf = ({ Box, Text }: Elements, color: string, barOnLeft: boolean) => 
     </Box>
   )
   const far = barOnLeft ? { right: 0 } : { left: 0 }
+  const barSide = barOnLeft ? { left: 0 } : { right: 0 }
 
   return [
-    piece({ ...(barOnLeft ? { left: 0 } : { right: 0 }), top: 0, bottom: 0, width: 1 }, `${barOnLeft ? BAR_CHAR : BAR_CHAR_RIGHT}\n`.repeat(400), true),
+    piece({ ...barSide, top: 1, bottom: 1, width: 1 }, `${BAR_CHAR}\n`.repeat(400), true),
+    piece({ ...barSide, top: 0 }, barOnLeft ? '┎' : '┒'),
+    piece({ ...barSide, bottom: 0 }, barOnLeft ? '┖' : '┚'),
     piece({ top: 0, left: 1, right: 1, height: 1 }, '─'.repeat(500), true),
     piece({ bottom: 0, left: 1, right: 1, height: 1 }, '─'.repeat(500), true),
     piece({ ...far, top: 1, bottom: 1, width: 1 }, '│\n'.repeat(400), true),
