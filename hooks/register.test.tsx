@@ -423,13 +423,17 @@ test('the band\'s fold and hide buttons take a hotkey; the rows in the transcrip
 // The Boxes a row draws that are bubbles (a border), with the spacer beside them.
 const bubbleOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row: unknown) => {
   const ui = (await $.ui.mount(row as never)) as {
-    findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]>
+    findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown>; text?: string }[]>
     unmount: () => Promise<void>
   }
   const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  const texts = await ui.findAll({ type: 'Text' })
   await ui.unmount()
 
   return {
+    // Claude's bubble has a heavier left edge: a ▌ bar in the border's colour, just inside it.
+    bar: texts.find(t => t.text?.startsWith('▌') && t.props.color !== '#8A8A8A')?.props.color,
+    padLeft: boxes.find(b => b.borderStyle === 'round')?.paddingLeft,
     border: boxes.find(b => b.borderStyle === 'round')?.borderColor,
     side: boxes.find(b => b.justifyContent !== undefined)?.justifyContent,
     spacer: boxes.find(b => b.flexShrink === 0)?.width,
@@ -466,15 +470,17 @@ test('bubbles: yours on the right, Claude\'s on the left, only when asked', asyn
   expect(stored).toBe(true) // kept across sessions
 
   // Yours: cyan, pushed right, a 30% spacer on its left.
-  expect(await bubbleOf($, user)).toEqual({ border: 'cyan', side: 'flex-end', spacer: '30%' })
+  expect(await bubbleOf($, user)).toEqual({ bar: undefined, padLeft: undefined, border: 'cyan', side: 'flex-end', spacer: '30%' })
 
   // Claude's: magenta, pushed left; the spacer on its right sets the width.
-  // 'hi' is 2 cells + the mark (2) + padding (2) + border (2) = 8, so 100 - 8 = 92 are left over.
-  expect(await bubbleOf($, reply('hi'))).toEqual({ border: 'magenta', side: 'flex-start', spacer: 92 })
-  // Hangul is two cells a character: 4 + 6 = 10, so 90.
-  expect((await bubbleOf($, reply('안녕'))).spacer).toBe(90)
+  // 'hi' is 2 cells + the mark (2) + padding (3: two on the left for the bar, one on the right) +
+  // border (2) = 9, so 100 - 9 = 91 are left over. The bar is the same magenta as the border, and
+  // the left padding is two so the text clears it.
+  expect(await bubbleOf($, reply('hi'))).toEqual({ bar: 'magenta', padLeft: 2, border: 'magenta', side: 'flex-start', spacer: 91 })
+  // Hangul is two cells a character: 4 + 7 = 11, so 89.
+  expect((await bubbleOf($, reply('안녕'))).spacer).toBe(89)
   // The longest line counts, and a long text stops at 80% of the width: 20 left over.
-  expect((await bubbleOf($, reply('short\n' + 'x'.repeat(30)))).spacer).toBe(100 - 36)
+  expect((await bubbleOf($, reply('short\n' + 'x'.repeat(30)))).spacer).toBe(100 - 37)
   expect((await bubbleOf($, reply('x'.repeat(500)))).spacer).toBe(20)
 
   // Too narrow, a summary, or a notification / other session / trigger: no bubble.
@@ -916,7 +922,8 @@ const quoteOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row
   const texts = await ui.findAll({ type: 'Text' })
   const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
   await ui.unmount()
-  const bar = texts.find(t => t.text?.startsWith('▌'))
+  // The quote line is grey; the bar inside Claude's bubble (magenta) is not it.
+  const bar = texts.find(t => t.text?.startsWith('▌') && t.props.color === '#8A8A8A')
 
   return {
     hasLine: bar !== undefined,
@@ -927,14 +934,14 @@ const quoteOf = async ($: { ui: { mount: (m: never) => Promise<unknown> } }, row
   }
 }
 
-test('the quote line: on by default, a bold yellow column down the left of Claude\'s reply', async ($, on) => {
+test('the quote line: on by default, a bold grey column down the left of Claude\'s reply', async ($, on) => {
   engineRow(on)
   copyWorld(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const line = await quoteOf($, replyRow('a long\nreply\nwith lines'))
   expect(line.hasLine).toBe(true)
-  expect(line.color).toBe('#E5B800') // a mid-tone yellow
+  expect(line.color).toBe('#8A8A8A') // a neutral mid grey, readable on dark and light
   expect(line.indent).toBe(2) // the text sits two cells right of the line: one for it, one blank
   // One piece, stretched by top and bottom to the reply's whole height; it starts one row down
   // to skip the blank row the engine draws above a message. Nothing about its height is guessed.
@@ -972,9 +979,10 @@ test('the quote line: a saved off is restored; bubbles take its place; labels si
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
   await runEcm($, 'quote on')
 
-  // Bubbles on: the bubble tells the two apart, so no line.
+  // Bubbles on: no line down the reply; Claude's bubble has the same bar as its left edge instead.
   await runEcm($, 'bubbles on')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(false)
+  expect((await bubbleOf($, replyRow('hi'))).bar).toBe('magenta') // the bubble's heavier left edge instead
   await runEcm($, 'bubbles off')
   expect((await quoteOf($, replyRow('hi'))).hasLine).toBe(true)
 

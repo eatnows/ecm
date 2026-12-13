@@ -109,16 +109,17 @@ claude ⏺ It is a screenshot of …
 
 ## Quote line (`/ecm quote`)
 
-A bold yellow line down the left of every reply from Claude, like a markdown quote (`>`), so you can tell its text
+A bold grey line down the left of every reply from Claude, like a markdown quote (`>`), so you can tell its text
 from yours at a glance. It follows the reply's whole height, whatever the reply holds (lists, code blocks, wrapped
 lines); the text sits two cells to its right and the engine's row is drawn as before.
 
 - `/ecm quote on` · `/ecm quote off` · `/ecm quote` (shows the state). **On by default**, and the choice is kept
   across sessions.
 - Only Claude's reply text is lined: not what you typed, tool calls and results, pictures or summaries.
-- Bubbles already tell the two apart, so with bubbles on there is no line. With labels on you get both: the line,
-  then `claude` and the reply. The copy icon sits under the line's end, aligned with the text.
-- The line is `▌` (a left half block, drawn by the terminal itself, no font involved) in `#E5B800`, a mid-tone yellow
+- With bubbles on there is no line down the reply: Claude's bubble has the same bar as its heavier left edge instead
+  (see Bubbles). With labels on you get the line, then `claude` and the reply. The copy icon sits under the line's end,
+  aligned with the text.
+- The line is `▌` (a left half block, drawn by the terminal itself, no font involved) in `#8A8A8A`, a neutral mid grey
   that reads on dark and light terminals.
 
 ## Bubbles (`/ecm bubbles`)
@@ -131,6 +132,8 @@ markdown, colours and code blocks stay.
   choice is kept across sessions, like labels.
 - Your bubble is as wide as your text, up to 70% of the width, and wraps inside that. Claude's is as wide as
   its longest line, up to 80%. Both follow a resize.
+- Claude's bubble has a heavier left edge: a `▌` bar in the border's colour just inside the thin border, so the left side
+  reads thicker and Claude's text is easy to tell from yours. The corners and the other three sides are as before.
 - With bubbles on, the `you`/`claude` labels step aside: the side already says who spoke.
 - Only prompts you typed and Claude's replies are boxed. Notifications, messages from other sessions,
   summaries and pictures are drawn as before (pictures stay under the reply, outside the box).
@@ -138,7 +141,8 @@ markdown, colours and code blocks stay.
 
 Limits: Claude Code draws its reply row at full width, so Claude's bubble width is *estimated* from the
 reply's text (wide characters such as Hangul count as two cells); a markdown table or an emoji the estimate
-misjudges may wrap inside its box. A bubble has no fill colour or tail. The box's blank top line (the row's
+misjudges may wrap inside its box. A bubble has no fill colour or tail. The heavier left edge sits inside the border, not on it, because a piece placed over
+the border's own column is not painted. The box's blank top line (the row's
 own margin) is cancelled with a negative margin.
 
 ## Copy (`/ecm copy`)

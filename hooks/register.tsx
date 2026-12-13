@@ -62,9 +62,10 @@ const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
 const MIN_BUBBLE_COLUMNS = 40
 // The quote line: a left half block, drawn by the terminal itself (no font involved), in a
-// mid-tone yellow that reads on a dark and a light terminal.
+// neutral mid grey that reads on a dark and a light terminal. The same bar, in the bubble's
+// own colour, is Claude's bubble's heavier left edge.
 const QUOTE_BAR = '▌'
-const QUOTE_COLOR = '#E5B800'
+const QUOTE_COLOR = '#8A8A8A'
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
@@ -391,10 +392,11 @@ const cells = (text: string) => {
 }
 
 // A bubble's width for a text: its longest line, the row's own mark (`⏺ `), the
-// padding and the border, but never past `cap`. The engine's reply row asks for
+// padding (two on the left, where the bar is, and one on the right) and the border,
+// but never past `cap`. The engine's reply row asks for
 // the whole width, so unlike the person's row it does not shrink to its text.
 const bubbleWidth = (text: string, cap: number) =>
-  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 2 + 2)
+  Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 3 + 2)
 
 const copyMode = async ($: Call): Promise<CopyMode> => (await read($, copyIcons)) as CopyMode
 
@@ -762,8 +764,8 @@ export const register: Register = on => {
   // the whole reply whatever it holds (lists, code blocks, wrapped lines), and it starts one
   // row down to skip the blank row the engine puts above every message. Registered after the
   // copy hooks (so their icon row sits below the line, aligned with the text) and before the
-  // labels hook (so the line is leftmost and the label follows it). Bubbles already tell the
-  // two apart, so they take its place.
+  // labels hook (so the line is leftmost and the label follows it). With bubbles on there is no
+  // line here: Claude's bubble has the same bar as its heavier left edge instead.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.props.isSummary === true || !(await read($, quote)) || (await read($, bubbles))) return next(e)
 
@@ -841,7 +843,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.props.isSummary === true || !(await read($, bubbles))) return next(e)
 
-    const { Box } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     const columns = e.viewport?.columns ?? 100
     if (columns < MIN_BUBBLE_COLUMNS) return next(e)
     // An engine node may not sit under a Box that has a `width`, so the width is
@@ -850,8 +852,15 @@ export const register: Register = on => {
 
     return (
       <Box justifyContent="flex-start">
-        <Box borderStyle="round" borderColor="magenta" paddingX={1} flexShrink={1}>
+        <Box borderStyle="round" borderColor="magenta" paddingLeft={2} paddingRight={1} flexShrink={1}>
           <Box marginTop={-1}>{await next(e)}</Box>
+          {/* The left edge, heavier: a bar just inside the thin border, the border's colour. It is
+              one absolute piece stretched by top and bottom to the bubble's height, so the corners
+              and the other three sides are untouched. (A piece cannot be drawn on the border's own
+              column: the paint is cut at the inside of the border.) */}
+          <Box position="absolute" left={0} top={0} bottom={0} width={1} overflow="hidden">
+            <Text color="magenta">{`${QUOTE_BAR}\n`.repeat(400)}</Text>
+          </Box>
         </Box>
         <Box width={spacer} flexShrink={0} />
       </Box>
