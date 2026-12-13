@@ -3,7 +3,8 @@
 [한국어](README.ko.md)
 
 A collection of mods for the Claude Code terminal, installed as one plugin named `ecm`.
-Currently it holds one feature: [picture display](#pictures-img). More will be added.
+Currently it holds two features: [picture display](#pictures-img) and [you/claude labels](#labels-ecm-labels).
+More will be added.
 
 ## Install
 
@@ -53,7 +54,8 @@ be drawn, its text stand-in says how to open the file (`/img --open <path>`).
 | Claude writes a picture's path in a reply | the picture under that reply |
 | `/img ~/Pictures/a.png` | the picture above the prompt; `/img off` or the `Hide picture` button closes it |
 | Press a picture's fold line | the picture folds to that one line; press again to unfold |
-| `/img fold` · `/img unfold` | fold or unfold every picture (where clicking is not available) |
+| `/ecm fold` · `/ecm unfold` (or `/img fold` · `/img unfold`) | fold or unfold every picture, no click needed |
+| `f` · `h` on the `/img` band | fold / hide it: focus the band first (click it, or `ctrl+x` then `tab`) |
 | `/img --open /abs/a.png` | opens the file in your default app (Preview) |
 
 Pictures are open by default. Fold state is kept in the session and survives a mod reload.
@@ -78,12 +80,31 @@ manifest has no `env` field). Without it, the mod shows one toast in Herdr sayin
 - The terminal draws pictures from bytes of at most 2 MiB each; larger ones are shrunk (1600, 1000,
   then 600 px on the long side) with `sips`. Without `sips` (not macOS), only PNGs that fit are shown.
 - At most 3 pictures per reply or tool group, at most 20 rows tall, as wide as the terminal.
-- Fold lines are buttons you click. If clicking does nothing in your terminal, use `/img fold` and
-  `/img unfold` (I have not tested every terminal).
+- Fold lines in the transcript are buttons you click, and they have no hotkey: a hotkey only works in the
+  band or a pane, which hold the focus, not in a transcript row. Where a click does not reach Claude Code
+  (clicks inside Herdr were not confirmed with a real mouse), use `/ecm fold` and `/ecm unfold`, which fold
+  every picture at once.
 - A picture Claude read is matched to its file name through the `Read` call; after a mod reload the
   stand-in text may show `[image]` without a name until the next Read.
 - Claude Code reads the terminal's identity at launch; a terminal Claude Code does not recognise needs the
   same variable as Herdr.
+
+## Labels (`/ecm labels`)
+
+Tells what you typed from what Claude wrote. With labels on, your own prompts get a cyan `you` in front and
+Claude's replies a magenta `claude`; the rows themselves are drawn as before, text and all.
+
+```
+you    ❯ Read shot.png
+claude ⏺ It is a screenshot of …
+```
+
+- `/ecm labels on` · `/ecm labels off` · `/ecm labels` (shows the state). **Off by default**: installing the mod
+  for its pictures should not change how every message looks. The choice is kept across sessions.
+- Only prompts you typed are labelled; notifications, messages from other sessions and scheduled triggers are
+  left alone. A reply's first block carries the word, its later blocks are indented the same.
+- The label sits beside the row, so the row's own background colour (your prompt's grey) does not reach under it.
+  Colours and words are fixed for now.
 
 ## Develop
 
