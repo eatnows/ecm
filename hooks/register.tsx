@@ -1355,31 +1355,37 @@ export const register: Register = on => {
 
   // A top-level fenced block of a reply is its own component, so it gets its own
   // icon (one inside a list or a quote is not asked here; /ecm copy code reaches it).
+  // The icon is in the band, at its top right, on a row of the band's own above the code: a flow row, no `absolute` piece
+  // (which the terminal misplaces when a block is partly scrolled off). The row is always there (blank, in the band's
+  // colour, until the pointer is over the block), so nothing moves when the icon shows, and a code line as wide as the band
+  // cannot be covered. The Box that holds both is the hover scope.
   on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
     if (!e.props.isClosed) return next(e)
 
     const mode = await copyMode($)
     const ui = $.ui.resolve(e)
-    const { Box, Button } = ui
+    const { Box } = ui
     const source = e.props.source
     // A background behind the code, as wide as the block's row whatever the lines hold (a Box in a
     // column stretches), so a block reads as code at a glance, with or without a bubble around it.
     // The engine draws some of a block's lines one cell wider than the Box they are in, and that cell took the background on those
     // rows only, so the band was ragged at its right end (and in a dashed bubble stuck out past the side line, which has a
     // blank on every other row). The Box is one cell wider than the row it is in, so the cell is the band's on every row.
-    const body = <Box backgroundColor={CODE_BG} marginRight={-1}>{await next(e)}</Box>
-    if (mode === 'off') return body
+    if (mode === 'off') return <Box backgroundColor={CODE_BG} marginRight={-1}>{await next(e)}</Box>
     const glyph = await copyGlyphOf($)
     const isPicture = await picturesDrawn($)
 
     return (
-      <Box key={`hv:${e.requestId}`} flexDirection="column">
-        {body}
-        {iconRow(ui, mode, (
-          <Box gap={isPicture ? 1 : 0}>
+      <Box key={`hv:${e.requestId}`} flexDirection="column" backgroundColor={CODE_BG} marginRight={-1}>
+        <Box height={1} justifyContent="flex-end" paddingRight={1}>
+          <Box
+            display={mode === 'always' ? 'flex' : 'none'}
+            {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}
+          >
             {iconButton(ui, `copycode:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, source, 'the code', surface))}
           </Box>
-        ))}
+        </Box>
+        {await next(e)}
       </Box>
     )
   })

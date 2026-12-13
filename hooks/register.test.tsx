@@ -904,15 +904,21 @@ test('a code block has its own copy icon', async ($, on) => {
   const icon = await iconOf(ui, 'copycode:cb1')
   expect(icon.label).toBe('⿻ ')
   expect(icon.display).toBe('none')
-  // Under the block, on its own reserved row: it never covers the code or a bubble's border.
+  // In the band, at its top right, on a row of the band's own above the code (one cell tall, always there, so nothing moves
+  // when the icon shows and a code line as wide as the band is not covered): the Box with the background holds that row
+  // first, then the engine's block.
   expect(icon.hasRow).toBe(true)
+  const inBand = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  const band = inBand.findIndex(b => b.backgroundColor === '#303030')
+  expect(inBand[band + 1]).toMatchObject({ height: 1, justifyContent: 'flex-end', paddingRight: 1 })
+  expect(inBand.filter(b => b.height === 1 && b.justifyContent === 'flex-end').length).toBe(1)
   await ui.press({ key: 'copycode:cb1' })
   expect(w.copied).toEqual(['const a = 1\nconst b = 2']) // the body alone
   expect(w.toasts.at(-1)).toBe('copied the code')
   await ui.unmount()
 
   // The code sits on a background (a neutral grey) that the block's row stretches across, one rectangle whatever
-  // the lines hold; the icon's row is below it, outside the background, so the icon is never cut or covered.
+  // the lines hold; the icon's row is the band's own top row.
   const backgrounds = async (row: unknown) => {
     const shown = (await mount(row)) as unknown as Mounted
     const found = (await shown.findAll({ type: 'Box' })).map(b => b.props).filter(b => b.backgroundColor !== undefined)
