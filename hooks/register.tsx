@@ -40,6 +40,12 @@ const CELL_H = 16
 // Fallback sizes (longest side) when a converted PNG is still over MAX_BYTES.
 const SIZES = [1600, 1000, 600]
 // An absolute or ~ path to a picture; not the tail of a URL.
+// The copy icon. A clipboard emoji: the terminal and the engine both count it as exactly
+// two cells, so no font can draw it wider than the room it has. (The first icon, ⧉
+// U+29C9, is one cell by the count but comes from a fallback font whose glyph is wider;
+// under the pointer the terminal inverts a one-cell block and the glyph was cut off.)
+// A space on each side makes the inverted block four cells, a bigger target to press.
+const COPY_ICON = ' 📋 '
 // Equal width, so the engine's own `❯` and `⏺` marks line up under each other.
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
@@ -99,7 +105,7 @@ const pictureRows = (
     const keys = hotkey === undefined ? {} : { hotkey }
     const copyKeys = copyHotkey === undefined ? {} : { hotkey: copyHotkey }
     // The icon alone: where it sits (by a message, a code block, a picture) says what it copies.
-    const copyLabel = '⧉'
+    const copyLabel = COPY_ICON
     const copyButton = (
       <Button
         key={`copy-image:${key}`}
@@ -591,7 +597,7 @@ export const register: Register = on => {
     )
   })
 
-  // Copy icons: a lone `⧉` under a message and under a code block, beside a picture. The raw text
+  // Copy icons: a lone 📋 under a message and under a code block, beside a picture. The raw text
   // (markdown as written, no wrapping, no border) goes on the clipboard. The icon
   // is a Box that is `display: none` until the pointer is over its keyed parent
   // (the terminal applies this itself, no hook runs), placed `absolute` so showing
@@ -629,7 +635,7 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, isBubble ? { right: 2 } : { left: 2 }, (
-          <Button key={`copy:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
+          <Button key={`copy:${e.requestId}`} label={COPY_ICON} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
         ))}
       </Box>
     )
@@ -647,7 +653,7 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, { left: 2 }, (
-          <Button key={`copy:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
+          <Button key={`copy:${e.requestId}`} label={COPY_ICON} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
         ))}
       </Box>
     )
@@ -667,7 +673,7 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, { left: 2 }, (
-          <Button key={`copycode:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
+          <Button key={`copycode:${e.requestId}`} label={COPY_ICON} plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
         ))}
       </Box>
     )

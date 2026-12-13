@@ -574,6 +574,7 @@ const iconOf = async (ui: Mounted, key: string) => {
 
   return {
     hasButton: button !== undefined,
+    label: button?.props.label,
     // The icon's own Box is the one that is absolute (messages, code) or has a display.
     display: boxes.find(b => b.display !== undefined)?.display,
     hover: boxes.find(b => b.display !== undefined)?.hover,
@@ -624,6 +625,9 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   let ui = await mount(replyRow('hi'))
   let icon = await iconOf(ui, 'copy:m1')
   expect(icon.hasButton).toBe(true)
+  // A clipboard emoji, which is two cells for the engine and the terminal alike, with a space on each
+  // side: the block the terminal inverts under the pointer is four cells and no font can overflow it.
+  expect(icon.label).toBe(' 📋 ')
   expect(icon.display).toBe('none')
   expect(icon.place?.position).toBe('absolute')
   // Below the message, on a row of its own: the bottom of the box, two cells in from the left. Nothing covered.
@@ -718,6 +722,7 @@ test('a code block has its own copy icon', async ($, on) => {
 
   let ui = await mount(codeRow('const a = 1\nconst b = 2'))
   const icon = await iconOf(ui, 'copycode:cb1')
+  expect(icon.label).toBe(' 📋 ')
   expect(icon.display).toBe('none')
   // Under the block, on its own reserved row: it never covers the code or a bubble's border.
   expect(icon.place?.bottom).toBe(0)
@@ -817,6 +822,7 @@ test('a picture\'s copy icon: beside the fold line on hover; macOS only; cleans 
   const ui = (await $.ui.mount(RESULT as never)) as unknown as Mounted
   const icon = await iconOf(ui, 'copy-image:r:toolu_f')
   expect(icon.hasButton).toBe(true)
+  expect(icon.label).toBe(' 📋 ')
   expect(icon.display).toBe('none') // hover is the default
   await ui.press({ key: 'copy-image:r:toolu_f' })
   expect(w.toasts.at(-1)).toBe('could not copy image: copying an image needs macOS')
