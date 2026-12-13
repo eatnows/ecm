@@ -41,21 +41,25 @@ Requires Claude Code 2.1.275 or later. Commands starting with `/` go at a Claude
 ### 1. Install
 
 ```
-/plugin install ecm --marketplace eatnows/eatnows-claude-mod
+/plugin install ecm --marketplace eatnows/ecm
 ```
 
 Answer `y` to add the marketplace, then pick a scope. The same from a shell:
 
 ```sh
-claude plugin install ecm --marketplace eatnows/eatnows-claude-mod
+claude plugin install ecm --marketplace eatnows/ecm
 ```
 
 Or in two steps, adding the marketplace first:
 
 ```sh
-claude plugin marketplace add eatnows/eatnows-claude-mod
+claude plugin marketplace add eatnows/ecm
 claude plugin install ecm@eatnows-claude-mod
 ```
+
+The repository is `eatnows/ecm`, but the marketplace it declares is still named `eatnows-claude-mod`: that is the name in
+`ecm@eatnows-claude-mod`, in `marketplace update` / `remove`, and in the cache folder below. The old repository address
+(`eatnows/eatnows-claude-mod`) redirects: adding the marketplace from it still works.
 
 ### 2. Check
 

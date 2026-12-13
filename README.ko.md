@@ -36,21 +36,24 @@ Claude Code 2.1.275 이상이 필요합니다. `/` 로 시작하는 명령은 Cl
 ### 1. 설치
 
 ```
-/plugin install ecm --marketplace eatnows/eatnows-claude-mod
+/plugin install ecm --marketplace eatnows/ecm
 ```
 
 마켓플레이스 추가를 묻으면 `y` 로 답하고 범위를 고릅니다. 셸에서는 같은 명령입니다:
 
 ```sh
-claude plugin install ecm --marketplace eatnows/eatnows-claude-mod
+claude plugin install ecm --marketplace eatnows/ecm
 ```
 
 마켓플레이스를 먼저 추가하는 두 단계로도 할 수 있습니다:
 
 ```sh
-claude plugin marketplace add eatnows/eatnows-claude-mod
+claude plugin marketplace add eatnows/ecm
 claude plugin install ecm@eatnows-claude-mod
 ```
+
+저장소는 `eatnows/ecm` 이지만 저장소가 선언하는 마켓플레이스 이름은 여전히 `eatnows-claude-mod` 입니다. `ecm@eatnows-claude-mod`, `marketplace update` / `remove`,
+아래 캐시 폴더에 쓰이는 이름이 이것입니다. 이전 저장소 주소(`eatnows/eatnows-claude-mod`)는 리다이렉트되어, 그 주소로 마켓플레이스를 추가해도 동작합니다.
 
 ### 2. 확인
 
