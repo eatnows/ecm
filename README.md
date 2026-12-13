@@ -3,8 +3,8 @@
 [한국어](README.ko.md)
 
 A collection of mods for the Claude Code terminal, installed as one plugin named `ecm`.
-Currently it holds three features: [picture display](#pictures-img), [you/claude labels](#labels-ecm-labels)
-and [chat bubbles](#bubbles-ecm-bubbles). More will be added.
+Currently it holds four features: [picture display](#pictures-img), [you/claude labels](#labels-ecm-labels),
+[chat bubbles](#bubbles-ecm-bubbles) and [copy icons](#copy-ecm-copy). More will be added.
 
 ## Install
 
@@ -125,6 +125,34 @@ Limits: Claude Code draws its reply row at full width, so Claude's bubble width 
 reply's text (wide characters such as Hangul count as two cells); a markdown table or an emoji the estimate
 misjudges may wrap inside its box. A bubble has no fill colour or tail. The box's blank top line (the row's
 own margin) is cancelled with a negative margin.
+
+## Copy (`/ecm copy`)
+
+Copy a message, a code block or a picture without selecting anything. Move the pointer over it and a small
+dim `⧉` icon appears; press it.
+
+| Over | Icon | Puts on the clipboard |
+| --- | --- | --- |
+| your message / Claude's reply | `⧉ copy` at its top-right (on the bubble's top border with bubbles on) | the raw text, markdown as written |
+| a code block of a reply | `⧉ copy code` at the right end of its first line | the code only: no fence lines, no language |
+| a picture | `⧉ copy image` beside its fold line | the picture, as an image (PNG) |
+
+A toast says `copied …` or why it could not. Unlike dragging with the terminal's own selection, this copies the
+original text: no line breaks from wrapping, no bubble border, no `❯`/`⏺` marks.
+
+- `/ecm copy icons hover|always|off`: show the icon on hover (default), dimmed all the time, or not at all.
+  Kept across sessions. The icon takes no room, so nothing moves when it appears.
+- Where the pointer cannot hover (or you prefer the keyboard):
+  `/ecm copy last` (the last reply), `/ecm copy code [n]` (a code block of the last reply that has one; no
+  number is the last block), `/ecm copy image` (the last picture).
+- Text goes through Claude Code's own clipboard path (`pbcopy`, or OSC 52 in a terminal that has it). Copying an
+  image needs macOS: it writes the PNG to a temp file, hands it to `osascript` as `«class PNGf»` and deletes the
+  file. It copies on the machine Claude Code runs on, so over SSH it is not your own clipboard.
+- Limits: a code block inside a list or a quote is not a separate piece for the mod, so it has no icon of its own
+  (use `/ecm copy code n`). The icon sits over the end of the row's first line, so a very long first line can lose
+  its last few characters while it shows. Hover needs the terminal to report mouse movement to Claude Code; with a
+  real mouse through Herdr it was not tested (only simulated movement), so if no icon appears use
+  `/ecm copy icons always` or the commands.
 
 ## Develop
 
