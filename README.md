@@ -133,7 +133,7 @@ affected.
 | Style | Lines |
 | --- | --- |
 | `solid` (default) | `┌──┐` `│` `└──┘` |
-| `dashed` | rounded corners, dashed lines: `╭╌╌╮` `┆` `╰╌╌╯` |
+| `dashed` | rounded corners, dashes with a one-cell gap: `╭─ ─ ─╮`, `│` on every other row, `╰─ ─ ─╯` |
 | `cloud` | arches: `⎛∩∩⎞` `(` `)` `⎝∪∪⎠` |
 | `cloud2` | waves: `╭~~╮` `(` `)` `╰~~╯` |
 

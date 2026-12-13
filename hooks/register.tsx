@@ -714,15 +714,29 @@ const barColumn = (
 // and `tl tr bl br` the corners on the side with no bar (on the bar's side the lines run across the bar's column). Every
 // character is one cell wide in JetBrains Mono and Menlo, so no width the bubbles count changes with the style. The
 // box-drawing ones are drawn by the terminal itself.
-//   solid ┌──┐ │ └──┘    dashed ╭╌╌╮ ┆ ╰╌╌╯    cloud ⎛∩∩⎞ ( ) ⎝∪∪⎠    cloud2 ╭~~╮ ( ) ╰~~╯
-type BubbleLines = { top: string; bottom: string; left: string; right: string; tl: string; tr: string; bl: string; br: string }
+//   solid ┌──┐ │ └──┘    dashed ╭─ ─╮ │ ╰─ ─╯    cloud ⎛∩∩⎞ ( ) ⎝∪∪⎠    cloud2 ╭~~╮ ( ) ╰~~╯
+// `dash`: the unit of a dashed line (a dash and a gap) and the sides then run a line on and a line off.
+type BubbleLines = { top: string; bottom: string; left: string; right: string; tl: string; tr: string; bl: string; br: string; dash?: string }
 const BUBBLE_STYLES: Record<string, BubbleLines> = {
   solid: { top: '─', bottom: '─', left: '│', right: '│', tl: '┌', tr: '┐', bl: '└', br: '┘' },
-  dashed: { top: '╌', bottom: '╌', left: '┆', right: '┆', tl: '╭', tr: '╮', bl: '╰', br: '╯' },
+  dashed: { top: '─', bottom: '─', left: '│', right: '│', tl: '╭', tr: '╮', bl: '╰', br: '╯', dash: '─ ' },
   cloud: { top: '∩', bottom: '∪', left: '(', right: ')', tl: '⎛', tr: '⎞', bl: '⎝', br: '⎠' },
   cloud2: { top: '~', bottom: '~', left: '(', right: ')', tl: '╭', tr: '╮', bl: '╰', br: '╯' },
 }
 const BUBBLE_STYLE_NAMES = Object.keys(BUBBLE_STYLES)
+
+// A dashed line of `n` cells from `unit` (a dash and a gap): it starts with a dash and ends with one, so it meets a corner at each
+// end with a dash whatever `n` is; when `n` is even one gap in the middle is a cell wider.
+const dashLine = (unit: string, n: number) => {
+  let line = unit.repeat(Math.ceil(n / unit.length) + 1).slice(0, n)
+  if (line.endsWith(' ')) {
+    const kept = line.trimEnd()
+    const middle = Math.floor(kept.length / 2)
+    line = kept.slice(0, middle) + ' '.repeat(n - kept.length) + kept.slice(middle)
+  }
+
+  return line
+}
 
 // A bubble's plain rectangle, built in normal flow around the engine's row: a top line, the row
 // between a bar and a thin line, a bottom line. The bar is on `side`; the other side has the thin
@@ -734,7 +748,7 @@ const BUBBLE_STYLE_NAMES = Object.keys(BUBBLE_STYLES)
 //    ▄──────┐        ┌──────▄
 //    ▊ text │        │ text ▎        (▎ is drawn inverse: the bar is its right 6/8)
 //    ▀──────┘        └──────▀
-const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', content: unknown, lines: BubbleLines = BUBBLE_STYLES.solid!) => {
+const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', content: unknown, lines: BubbleLines = BUBBLE_STYLES.solid!, width = 500) => {
   const { Box, Text } = ui
   const bar = BARS[side]
   const corner = (up: boolean) => (side === 'left' ? (up ? lines.tr : lines.br) : up ? lines.tl : lines.bl)
@@ -743,6 +757,16 @@ const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', conten
     const capChar = bar.top === '─' ? (up ? lines.top : lines.bottom) : up ? bar.top : bar.bottom
     const cap = <Text color={color}>{capChar}</Text>
     const turn = <Text color={color}>{corner(up)}</Text>
+    // A dashed line is drawn whole (the cells over the bar's column included), cut to the frame's width less the corner.
+    if (lines.dash !== undefined) {
+      const dashes = (
+        <Box width={0} flexGrow={1} height={1} overflow="hidden">
+          <Text color={color}>{dashLine(lines.dash, width - 1)}</Text>
+        </Box>
+      )
+
+      return <Box>{side === 'left' ? dashes : turn}{side === 'left' ? turn : dashes}</Box>
+    }
 
     return (
       <Box>
@@ -757,7 +781,7 @@ const bubbleFrame = (ui: Elements, color: string, side: 'left' | 'right', conten
   const far = (
     <Box flexDirection="column" width={1} flexShrink={0}>
       <Box height={1} flexGrow={1} overflow="hidden">
-        <Text color={color}>{`${side === 'left' ? lines.right : lines.left}\n`.repeat(400)}</Text>
+        <Text color={color}>{`${side === 'left' ? lines.right : lines.left}\n${lines.dash === undefined ? '' : ' \n'}`.repeat(400)}</Text>
       </Box>
     </Box>
   )
@@ -1366,7 +1390,7 @@ export const register: Register = on => {
     return (
       <Box justifyContent="flex-end" paddingRight={1}>
         <Box width={spacer} flexShrink={0} />
-        {bubbleFrame(ui, USER_COLOR, 'right', await next(e), await bubbleLines($)) as never}
+        {bubbleFrame(ui, USER_COLOR, 'right', await next(e), await bubbleLines($), columns - 1 - spacer) as never}
       </Box>
     )
   })
@@ -1384,7 +1408,7 @@ export const register: Register = on => {
 
     return (
       <Box justifyContent="flex-start">
-        {bubbleFrame(ui, CLAUDE_COLOR, 'left', await next(e), await bubbleLines($)) as never}
+        {bubbleFrame(ui, CLAUDE_COLOR, 'left', await next(e), await bubbleLines($), columns - spacer) as never}
         <Box width={spacer} flexShrink={0} />
       </Box>
     )

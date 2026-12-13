@@ -1394,20 +1394,21 @@ test('/ecm bubbles style: solid, dashed, cloud and cloud2 draw their lines; kept
     const texts = ((await ui.findAll({ type: 'Text' })) as unknown as { text?: string }[]).map(t => t.text ?? '')
     const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
     await ui.unmount()
-    const edges = texts.filter(t => t.length === 500)
-    const far = texts.find(t => t.includes('\n') && !t.startsWith('▊') && !t.startsWith('▎'))!.split('\n')[0]
+    // The two thin lines (top, bottom): one text each, as long as the line is wide or clipped from 500; the far side's text has newlines.
+    const edges = texts.filter(t => t.length > 1 && !t.includes('\n') && !/[a-z]/i.test(t) && !t.includes('❯'))
+    const far = texts.find(t => t.includes('\n') && !t.startsWith('▊') && !t.startsWith('▎'))!.split('\n')
     const turns = texts.filter(t => t.length === 1 && !'▄▀▊▎'.includes(t))
     const spacer = boxes.find(b => b.flexShrink === 0 && b.flexDirection === undefined)?.width
 
-    return { top: edges[0]![0], bottom: edges[1]![0], far, turns, spacer, edgeLengths: edges.map(t => t.length) }
+    return { edges, far, turns, spacer }
   }
   const reply = replyRow('hi')
   const mine = { ...USER, viewport: { columns: 100, rows: 40 } }
 
-  // [top, bottom, far side of Claude's (right), far side of yours (left), Claude's corners (tr, br), your corners (tl, bl)]
+  // [line character of the top and bottom, far side of Claude's (right), far side of yours (left), Claude's corners, yours]
   const expected: Record<string, [string, string, string, string, string[], string[]]> = {
     solid: ['─', '─', '│', '│', ['┐', '┘'], ['┌', '└']],
-    dashed: ['╌', '╌', '┆', '┆', ['╮', '╯'], ['╭', '╰']],
+    dashed: ['─', '─', '│', '│', ['╮', '╯'], ['╭', '╰']],
     cloud: ['∩', '∪', ')', '(', ['⎞', '⎠'], ['⎛', '⎝']],
     cloud2: ['~', '~', ')', '(', ['╮', '╯'], ['╭', '╰']],
   }
@@ -1417,10 +1418,18 @@ test('/ecm bubbles style: solid, dashed, cloud and cloud2 draw their lines; kept
     expect((await runEcm($, `bubbles style ${name}`)).text).toBe(`bubble style ${name}`)
     expect(w.store.bubbleStyle).toBe(name) // kept across sessions
     const c = await linesOf(reply)
-    // The one-cell texts in order: the line over the bar's column (the style's own line character), then the corner.
-    expect([c.top, c.bottom, c.far, c.turns, c.edgeLengths]).toEqual([top, bottom, right, [top, claudeTurns[0], bottom, claudeTurns[1]], [500, 500]])
     const u = await linesOf(mine)
-    expect([u.top, u.bottom, u.far, u.turns, u.edgeLengths]).toEqual([top, bottom, left, [yourTurns[0], top, yourTurns[1], bottom], [500, 500]])
+    expect([c.edges.map(t => t[0]), c.far[0], c.turns.filter(t => !'─∩∪~'.includes(t))]).toEqual([[top, bottom], right, claudeTurns])
+    expect([u.edges.map(t => t[0]), u.far[0], u.turns.filter(t => !'─∩∪~'.includes(t))]).toEqual([[top, bottom], left, yourTurns])
+    if (name === 'dashed') {
+      // Dashes with a one-cell gap, a dash at each end (against a corner or the bar's column) and the sides on every other row; the
+      // lines are as long as the frame is wide less the corner: 8 less 1 for Claude's 'hi' (spacer 92), 12 less 1 for 'hello'.
+      expect(c.edges).toEqual(['─ ─ ─ ─', '─ ─ ─ ─'])
+      expect(u.edges).toEqual(['─ ─ ─ ─ ─ ─', '─ ─ ─ ─ ─ ─'])
+      expect(c.far.slice(0, 4)).toEqual(['│', ' ', '│', ' '])
+    } else {
+      expect(c.edges.map(t => t.length)).toEqual([500, 500]) // a repeated character, clipped to the width
+    }
     // Every character is one cell: the same spacer, so the same width, whatever the style.
     spacer ??= c.spacer
     mineSpacer ??= u.spacer
@@ -1433,6 +1442,26 @@ test('/ecm bubbles style: solid, dashed, cloud and cloud2 draw their lines; kept
   expect(w.toasts.at(-1)).toBe('no bubble style "wavy": solid | dashed | cloud | cloud2')
   expect(w.store.bubbleStyle).toBe('cloud2')
   expect((await runEcm($, 'bubbles')).text).toMatch(/^bubbles are on, style cloud2 /)
+})
+
+// An odd or even width: a dashed line starts and ends with a dash (a gap in the middle is a cell wider when it must be).
+test('a dashed line starts and ends with a dash whatever its width', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on, { bubbles: true, bubbleStyle: 'dashed' })
+  void w
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const edgeOf = async (text: string, columns: number) => {
+    const ui = (await $.ui.mount({ ...REPLY, viewport: { columns, rows: 40 }, props: { text, isFirstOfReply: true } } as never)) as unknown as Mounted
+    const texts = ((await ui.findAll({ type: 'Text' })) as unknown as { text?: string }[]).map(t => t.text ?? '')
+    await ui.unmount()
+
+    return texts.find(t => t.length > 1 && /^─[ ─]*─$/.test(t))!
+  }
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 20, 21]) {
+    const line = await edgeOf('x'.repeat(n), 100)
+    expect([line[0], line[line.length - 1]]).toEqual(['─', '─'])
+    expect(line).not.toMatch(/ {3,}|──/) // gaps are one cell (two at most in the middle), dashes one cell
+  }
 })
 
 test('the bubble style is solid by default, restored from the store at the start, and a bad saved value is ignored', async ($, on) => {
@@ -1480,4 +1509,54 @@ test('the copy and card icons are a pair of equal pictures, against the wall, th
   expect(claude.buttons).toEqual(['copy:m1', 'copy:m1:lit', 'card:m1', 'card:m1:lit'])
   expect(await look({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })).toMatchObject({ images: two, clips: 2, rowMargins: [undefined, undefined] })
   expect(await look(codeRow('const a = 1'))).toMatchObject({ images: ['2x1 ⿻', '2x1 ⿻'], clips: 1, pulled: 2, lit: 1, rowMargins: [undefined, undefined] })
+})
+
+// The engine's own row is drawn inside the bubble untouched: the bold, italic, underline and colour it gives a reply's markdown
+// (and your own message's) are the same with bubbles off and in every style, and the mod adds no formatting of its own to
+// the text.
+test('markdown formatting of the engine\'s row is the same with bubbles off and in every style', async ($, on) => {
+  on('ui.render', ($$, e) => {
+    const { Box, Text } = $$.ui.resolve(e)
+
+    return (
+      <Box>
+        <Text bold>strong</Text>
+        <Text italic>emphasis</Text>
+        <Text color="#b1b9f9">code</Text>
+        <Text underline color="blue">link</Text>
+        <Text dimColor>dim</Text>
+      </Box>
+    )
+  })
+  const w = copyWorld(on, { bubbles: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const formats = async (row: unknown) => {
+    const ui = (await $.ui.mount(row as never)) as unknown as Mounted
+    const texts = (await ui.findAll({ type: 'Text' })) as unknown as { text?: string; props: Record<string, unknown> }[]
+    await ui.unmount()
+
+    return texts
+      .filter(t => ['strong', 'emphasis', 'code', 'link', 'dim'].includes(t.text ?? ''))
+      .map(t => [t.text, t.props.bold, t.props.italic, t.props.underline, t.props.color, t.props.dimColor])
+  }
+  const expected = [
+    ['strong', true, undefined, undefined, undefined, undefined],
+    ['emphasis', undefined, true, undefined, undefined, undefined],
+    ['code', undefined, undefined, undefined, '#b1b9f9', undefined],
+    ['link', undefined, undefined, true, 'blue', undefined],
+    ['dim', undefined, undefined, undefined, undefined, true],
+  ]
+  for (const row of [replyRow('hi'), { ...USER, viewport: { columns: 100, rows: 40 } }]) {
+    expect(await formats(row)).toEqual(expected) // bubbles on, solid
+    for (const style of ['dashed', 'cloud', 'cloud2']) {
+      await runEcm($, `bubbles style ${style}`)
+      expect(await formats(row)).toEqual(expected)
+    }
+    await runEcm($, 'bubbles style solid')
+    await runEcm($, 'bubbles off')
+    expect(await formats(row)).toEqual(expected) // bubbles off
+    await runEcm($, 'bubbles on')
+  }
+  expect(w.store.bubbles).toBe(true)
 })
