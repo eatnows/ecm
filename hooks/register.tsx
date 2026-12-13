@@ -591,20 +591,27 @@ export const register: Register = on => {
     )
   })
 
-  // Copy icons: a lone `⧉` on a message, on a code block and by a picture. The raw text
+  // Copy icons: a lone `⧉` under a message and under a code block, beside a picture. The raw text
   // (markdown as written, no wrapping, no border) goes on the clipboard. The icon
   // is a Box that is `display: none` until the pointer is over its keyed parent
   // (the terminal applies this itself, no hook runs), placed `absolute` so showing
   // it moves no row. Registered before the labels and bubbles hooks so they sit
   // outside them.
-  const icon = (
+  // The icon goes on a row of its own *below* what it copies, so it never covers a
+  // border or text. That row is reserved (an empty one-row Box) whether or not the
+  // pointer is over it, so nothing moves when the icon appears; the icon alone is
+  // hidden until then. `left` / `right` are cells in from that side of the row.
+  const iconRow = (
     { Box }: Elements,
     mode: CopyMode,
-    place: { top?: number; left?: number; right?: number },
+    place: { left?: number; right?: number },
     button: unknown,
   ) => (
-    <Box position="absolute" top={0} {...place} display={mode === 'always' ? 'flex' : 'none'} {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}>
-      {button as never}
+    <Box>
+      <Box height={1} />
+      <Box position="absolute" bottom={0} {...place} display={mode === 'always' ? 'flex' : 'none'} {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}>
+        {button as never}
+      </Box>
     </Box>
   )
 
@@ -615,13 +622,13 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const text = e.props.text
-    // A bubble ends at the right edge: its icon goes on the top border, inside the corner.
+    // A bubble ends at the right edge, so its icon sits under its right corner; a plain row, under its start.
     const isBubble = (await read($, bubbles)) && (e.viewport?.columns ?? 100) >= MIN_BUBBLE_COLUMNS
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {icon(ui, mode, { right: isBubble ? 2 : 0 }, (
+        {iconRow(ui, mode, isBubble ? { right: 2 } : { left: 2 }, (
           <Button key={`copy:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
         ))}
       </Box>
@@ -635,17 +642,11 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box, Button } = ui
     const text = e.props.text
-    const columns = e.viewport?.columns ?? 100
-    // With a bubble the icon sits on its top border, two cells in from the right corner.
-    const place =
-      (await read($, bubbles)) && columns >= MIN_BUBBLE_COLUMNS
-        ? { left: Math.max(2, bubbleWidth(text, Math.floor(columns * 0.8)) - 4) }
-        : { right: 0 }
 
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {icon(ui, mode, place, (
+        {iconRow(ui, mode, { left: 2 }, (
           <Button key={`copy:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
         ))}
       </Box>
@@ -665,7 +666,7 @@ export const register: Register = on => {
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
-        {icon(ui, mode, { right: 0 }, (
+        {iconRow(ui, mode, { left: 2 }, (
           <Button key={`copycode:${e.requestId}`} label="⧉" plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
         ))}
       </Box>

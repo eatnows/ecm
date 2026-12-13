@@ -133,15 +133,17 @@ dim `⧉` icon appears; press it. The icon is a lone glyph: where it sits tells 
 
 | Over | Icon | Puts on the clipboard |
 | --- | --- | --- |
-| your message / Claude's reply | `⧉` at its top-right (on the bubble's top border with bubbles on) | the raw text, markdown as written |
-| a code block of a reply | `⧉` at the right end of its first line | the code only: no fence lines, no language |
+| your message / Claude's reply | `⧉` on the row just below it, two cells in from its left (from its right corner for your bubble) | the raw text, markdown as written |
+| a code block of a reply | `⧉` on the row just below the block | the code only: no fence lines, no language |
 | a picture | `⧉` beside its fold line | the picture, as an image (PNG) |
 
 A toast says `copied …` or why it could not. Unlike dragging with the terminal's own selection, this copies the
 original text: no line breaks from wrapping, no bubble border, no `❯`/`⏺` marks.
 
 - `/ecm copy icons hover|always|off`: show the icon on hover (default), dimmed all the time, or not at all.
-  Kept across sessions. The icon takes no room, so nothing moves when it appears.
+  Kept across sessions. The icon sits on a row of its own below what it copies, so it never covers a border or
+  text; that row is kept empty whether or not the icon shows, so nothing moves when it appears (it does make the
+  gap under each message one line taller; `off` takes the row away too).
 - Where the pointer cannot hover (or you prefer the keyboard):
   `/ecm copy last` (the last reply), `/ecm copy code [n]` (a code block of the last reply that has one; no
   number is the last block), `/ecm copy image` (the last picture).
@@ -149,8 +151,7 @@ original text: no line breaks from wrapping, no bubble border, no `❯`/`⏺` ma
   image needs macOS: it writes the PNG to a temp file, hands it to `osascript` as `«class PNGf»` and deletes the
   file. It copies on the machine Claude Code runs on, so over SSH it is not your own clipboard.
 - Limits: a code block inside a list or a quote is not a separate piece for the mod, so it has no icon of its own
-  (use `/ecm copy code n`). The icon sits over the end of the row's first line, so a very long first line can lose
-  its last few characters while it shows. Hover needs the terminal to report mouse movement to Claude Code; with a
+  (use `/ecm copy code n`). Hover needs the terminal to report mouse movement to Claude Code; with a
   real mouse through Herdr it was not tested (only simulated movement), so if no icon appears use
   `/ecm copy icons always` or the commands.
 

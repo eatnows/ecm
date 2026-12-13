@@ -578,6 +578,8 @@ const iconOf = async (ui: Mounted, key: string) => {
     display: boxes.find(b => b.display !== undefined)?.display,
     hover: boxes.find(b => b.display !== undefined)?.hover,
     place: boxes.find(b => b.position === 'absolute'),
+    // The reserved one-row Box the icon sits in: there while icons are on, even before the pointer comes.
+    hasRow: boxes.some(b => b.height === 1),
   }
 }
 
@@ -624,7 +626,11 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   expect(icon.hasButton).toBe(true)
   expect(icon.display).toBe('none')
   expect(icon.place?.position).toBe('absolute')
-  expect(icon.place?.right).toBe(0) // no bubble: the row's top-right corner
+  // Below the message, on a row of its own: the bottom of the box, two cells in from the left. Nothing covered.
+  expect(icon.place?.bottom).toBe(0)
+  expect(icon.place?.left).toBe(2)
+  expect(icon.place?.top).toBeUndefined()
+  expect(icon.hasRow).toBe(true) // the row is reserved, so showing the icon moves nothing
   await ui.unmount()
 
   // Press: the raw text, then the result in a toast.
@@ -666,34 +672,41 @@ test('copy icons: on hover by default, always or off; yours and Claude\'s, not o
   // `off`: no icon at all; `on` is hover again; a bad word shows the state.
   expect((await runEcm($, 'copy off')).text).toBe('copy icons off')
   ui = await mount(replyRow('hi'))
-  expect((await iconOf(ui, 'copy:m1')).hasButton).toBe(false)
+  const off = await iconOf(ui, 'copy:m1')
+  expect(off.hasButton).toBe(false)
+  expect(off.hasRow).toBe(false) // icons off: no row reserved either
   await ui.unmount()
   expect((await runEcm($, 'copy on')).text).toBe('copy icons hover')
   expect(w.store.copy).toBe('hover')
   expect((await runEcm($, 'copy icons sideways')).text).toMatch(/copy icons are hover: \/ecm copy icons hover\|always\|off/)
 })
 
-test('with a bubble the message icon sits on its top border; saved settings are restored', async ($, on) => {
+test('with a bubble the icon sits under its corner; saved settings are restored', async ($, on) => {
   engineRow(on)
   // An earlier session saved 'always' and bubbles on.
   copyWorld(on, { copy: 'always', bubbles: true })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
 
-  // Claude's bubble is 40 + 6 = 46 wide: the icon sits 4 cells in from its right corner (42);
-  // yours is flush right, so 2 in. A bubble row also has the copy icon on, as 'always' was restored.
+  // The icon is under the bubble, not on it: a bubble starts at the left edge, so Claude's icon is two
+  // cells in from the left; yours ends at the right edge, so two in from the right. A restored 'always'
+  // shows at once.
   let ui = await mount(replyRow('x'.repeat(40)))
   const reply = await iconOf(ui, 'copy:m1')
   expect(reply.display).toBe('flex')
-  expect(reply.place?.left).toBe(42)
+  expect(reply.place?.bottom).toBe(0)
+  expect(reply.place?.left).toBe(2)
   await ui.unmount()
   ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })
-  expect((await iconOf(ui, 'copy:u1')).place?.right).toBe(2)
+  const mine = await iconOf(ui, 'copy:u1')
+  expect(mine.place?.bottom).toBe(0)
+  expect(mine.place?.right).toBe(2)
+  expect(mine.place?.left).toBeUndefined()
   await ui.unmount()
 
-  // Too narrow for a bubble: the icon is back at the top-right corner.
-  ui = await mount({ ...replyRow('x'.repeat(40)), viewport: { columns: 30, rows: 40 } })
-  expect((await iconOf(ui, 'copy:m1')).place?.right).toBe(0)
+  // Too narrow for a bubble: yours is a plain row again, so its icon is under its start.
+  ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 30, rows: 40 } })
+  expect((await iconOf(ui, 'copy:u1')).place?.left).toBe(2)
   await ui.unmount()
 })
 
@@ -706,6 +719,9 @@ test('a code block has its own copy icon', async ($, on) => {
   let ui = await mount(codeRow('const a = 1\nconst b = 2'))
   const icon = await iconOf(ui, 'copycode:cb1')
   expect(icon.display).toBe('none')
+  // Under the block, on its own reserved row: it never covers the code or a bubble's border.
+  expect(icon.place?.bottom).toBe(0)
+  expect(icon.hasRow).toBe(true)
   await ui.press({ key: 'copycode:cb1' })
   expect(w.copied).toEqual(['const a = 1\nconst b = 2']) // the body alone
   expect(w.toasts.at(-1)).toBe('copied the code')
