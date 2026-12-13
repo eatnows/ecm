@@ -1,0 +1,14 @@
+{
+  "name": "eatnows-claude-mod",
+  "owner": {
+    "name": "eatnows"
+  },
+  "description": "Claude Code mods by eatnows.",
+  "plugins": [
+    {
+      "name": "img",
+      "source": "./",
+      "description": "Shows pictures in the Claude Code terminal: images Claude reads, picture paths in replies, and /img <path>. Foldable."
+    }
+  ]
+}

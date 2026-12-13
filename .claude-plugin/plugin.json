@@ -1,6 +1,21 @@
 {
   "name": "img",
-  "version": "0.1.0",
-  "description": "/img <path>: show a picture in the terminal, above the prompt.",
+  "version": "0.2.0",
+  "description": "Shows pictures in the Claude Code terminal: images Claude reads, picture paths in replies, and /img <path>. Foldable.",
+  "author": {
+    "name": "eatnows",
+    "url": "https://github.com/eatnows"
+  },
+  "homepage": "https://github.com/eatnows/eatnows-claude-mod",
+  "repository": "https://github.com/eatnows/eatnows-claude-mod",
+  "license": "MIT",
+  "keywords": [
+    "images",
+    "terminal",
+    "kitty",
+    "ghostty",
+    "herdr",
+    "mod"
+  ],
   "types": "./types/index.d.ts"
 }
