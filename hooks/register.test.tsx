@@ -842,6 +842,12 @@ test('a code block has its own copy icon', async ($, on) => {
     return found.map(b => b.backgroundColor)
   }
   expect(await backgrounds(codeRow('const a = 1\nconst much_longer_line = 2'))).toEqual(['#303030'])
+  // The Box is one cell wider than the row it is in (a negative right margin): the engine draws some lines of a block one cell
+  // wider than the Box, which put the background on that cell on those rows only and left the band ragged at its right end (in a
+  // dashed bubble, sticking out past the side line, which is blank on every other row).
+  const shownBand = (await mount(codeRow('const a = 1'))) as unknown as Mounted
+  expect((await shownBand.findAll({ type: 'Box' })).map(b => b.props).find(b => b.backgroundColor !== undefined)?.marginRight).toBe(-1)
+  await shownBand.unmount()
 
   // A block still being written: the engine's block alone. Icons off: the background stays, the icon goes.
   ui = await mount(codeRow('const a', false))

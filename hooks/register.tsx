@@ -366,7 +366,7 @@ const iconButton = (ui: Elements, key: string, png: string, hotPng: string, glyp
   )
 
   return isPicture ? (
-    <Box key={`lit:${key}`} width={2} overflow="hidden">
+    <Box key={`lit:${key}`} width={2} flexShrink={0} overflow="hidden">
       {picture(png, key)}
       <Box position="absolute" left={0} top={0} display="none" hover={{ display: 'flex' }}>
         {picture(hotPng, `${key}:lit`)}
@@ -1293,7 +1293,10 @@ export const register: Register = on => {
     const source = e.props.source
     // A background behind the code, as wide as the block's row whatever the lines hold (a Box in a
     // column stretches), so a block reads as code at a glance, with or without a bubble around it.
-    const body = <Box backgroundColor={CODE_BG}>{await next(e)}</Box>
+    // The engine draws some of a block's lines one cell wider than the Box they are in, and that cell took the background on those
+    // rows only, so the band was ragged at its right end (and in a dashed bubble stuck out past the side line, which has a
+    // blank on every other row). The Box is one cell wider than the row it is in, so the cell is the band's on every row.
+    const body = <Box backgroundColor={CODE_BG} marginRight={-1}>{await next(e)}</Box>
     if (mode === 'off') return body
     const glyph = await copyGlyphOf($)
     const isPicture = await picturesDrawn($)
@@ -1301,7 +1304,11 @@ export const register: Register = on => {
     return (
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {body}
-        {iconRow(ui, mode, 'left', isPicture, iconButton(ui, `copycode:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, source, 'the code', surface)))}
+        {iconRow(ui, mode, 'left', isPicture, (
+          <Box gap={isPicture ? 1 : 0}>
+            {iconButton(ui, `copycode:${e.requestId}`, COPY_ICON_PNG, COPY_ICON_HOT_PNG, glyph, isPicture, surface => copyText($, source, 'the code', surface))}
+          </Box>
+        ))}
       </Box>
     )
   })
