@@ -504,3 +504,318 @@ test('bubbles saved by an earlier session are on at the start', async ($, on) =>
 
   expect((await bubbleOf($, { ...USER, viewport: { columns: 100, rows: 40 } })).border).toBe('cyan')
 })
+
+// ---- copy -----------------------------------------------------------------
+
+type Mounted = {
+  findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]>
+  press: (q: { key: string }) => Promise<void>
+  unmount: () => Promise<void>
+}
+
+const replyRow = (text: string, extra: Record<string, unknown> = {}) => ({
+  plugin: 'ecm',
+  surface: 'terminal',
+  component: 'AssistantMessage',
+  requestId: 'm1',
+  viewport: { columns: 100, rows: 40 },
+  props: { text, isFirstOfReply: true, ...extra },
+})
+
+const codeRow = (source: string, isClosed = true) => ({
+  plugin: 'ecm',
+  surface: 'terminal',
+  component: 'CodeBlock',
+  requestId: 'cb1',
+  viewport: { columns: 100, rows: 40 },
+  props: { language: 'ts', source, isClosed },
+})
+
+// The setup every copy test shares: a clipboard spy, a toast spy, a store, the commands.
+const copyWorld = (on: On, store: Record<string, unknown> = {}) => {
+  const w = {
+    copied: [] as string[],
+    toasts: [] as string[],
+    result: { isCopied: true } as unknown,
+    store,
+    rows: [] as { role: string; text: string; toolUses: never[] }[],
+  }
+  on('ui.copy', (_, e) => {
+    w.copied.push(e.text)
+    if (w.result === 'throw') throw new Error('boom')
+
+    return { value: w.result as { isCopied: true } }
+  })
+  on('ui.toast', (_, e) => {
+    w.toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  on('store.get', (_, e) => ({ value: w.store[e.key] }))
+  on('store.set', (_, e) => {
+    w.store[e.key] = e.value
+
+    return { value: undefined }
+  })
+  on('command.register', () => ({ value: { command: 'ecm' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.messages', () => ({ value: w.rows as never }))
+
+  return w
+}
+
+const runEcm = ($: { command: { run: (a: never) => Promise<{ text?: string }> } }, args: string, command = 'ecm') =>
+  $.command.run({ command, args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } } as never)
+
+// The icon of a row: the Box that holds its Button, and how it shows.
+const iconOf = async (ui: Mounted, key: string) => {
+  const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  const button = (await ui.findAll({ type: 'Button' })).find(b => b.props.key === key)
+
+  return {
+    hasButton: button !== undefined,
+    // The icon's own Box is the one that is absolute (messages, code) or has a display.
+    display: boxes.find(b => b.display !== undefined)?.display,
+    hover: boxes.find(b => b.display !== undefined)?.hover,
+    place: boxes.find(b => b.position === 'absolute'),
+  }
+}
+
+test('copy code by number: CommonMark fences, bodies only', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const lastCopied = async (text: string, args = 'copy code') => {
+    w.rows = [{ role: 'assistant', text, toolUses: [] }]
+    const before = w.copied.length
+    const said = (await runEcm($, args)).text
+
+    return { said, copied: w.copied.length > before ? w.copied.at(-1) : undefined }
+  }
+
+  // Two blocks, a language on one: numbered; no number is the last; the language is not in the body.
+  const two = 'a\n```ts\nconst a = 1\n```\nb\n```\nplain\n```'
+  expect(await lastCopied(two, 'copy code 1')).toEqual({ said: 'copied code 1 of 2', copied: 'const a = 1' })
+  expect(await lastCopied(two, 'copy code 2')).toEqual({ said: 'copied code 2 of 2', copied: 'plain' })
+  expect((await lastCopied(two)).copied).toBe('plain')
+  expect((await lastCopied(two, 'copy code 3')).said).toMatch(/there are 2 code blocks/)
+  // None: inline code, indented code and prose are not blocks.
+  expect((await lastCopied('use `x` here, or ```y``` inline\n\n    indented\n\ntext')).said).toBe('no code block in a recent reply')
+  // A shorter fence line inside a longer fence is code, not the end; so is ~~~ inside ```.
+  expect((await lastCopied('````md\n```\ninner\n```\n````')).copied).toBe('```\ninner\n```')
+  expect((await lastCopied('```\n~~~\nstill code\n~~~\n```')).copied).toBe('~~~\nstill code\n~~~')
+  // Left open: to the end. An empty block is skipped.
+  expect((await lastCopied('```py\nprint(1)')).copied).toBe('print(1)')
+  expect((await lastCopied('```\n```\ntext')).said).toBe('no code block in a recent reply')
+  // An indented fence loses its indent; the body's own deeper indent stays.
+  expect((await lastCopied('- item\n  ```\n  a\n    b\n  ```')).copied).toBe('a\n  b')
+})
+
+test('copy icons: on hover by default, always or off; yours and Claude\'s, not others\'', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
+  const userRow = { ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } }
+
+  // Default `hover`: a display:none Box that the terminal reveals on the pointer; absolute, so no row moves.
+  let ui = await mount(replyRow('hi'))
+  let icon = await iconOf(ui, 'copy:m1')
+  expect(icon.hasButton).toBe(true)
+  expect(icon.display).toBe('none')
+  expect(icon.place?.position).toBe('absolute')
+  expect(icon.place?.right).toBe(0) // no bubble: the row's top-right corner
+  await ui.unmount()
+
+  // Press: the raw text, then the result in a toast.
+  ui = await mount(replyRow('**hi** there'))
+  await ui.press({ key: 'copy:m1' })
+  expect(w.copied).toEqual(['**hi** there'])
+  expect(w.toasts.at(-1)).toBe('copied the reply')
+  // A refusal says why; a throw is a plain failure; neither stops the next press.
+  w.result = { isCopied: false, reason: 'no-clipboard' }
+  await ui.press({ key: 'copy:m1' })
+  expect(w.toasts.at(-1)).toBe('could not copy the reply: no-clipboard')
+  w.result = 'throw'
+  await ui.press({ key: 'copy:m1' })
+  expect(w.toasts.at(-1)).toBe('could not copy the reply')
+  w.result = { isCopied: true }
+  await ui.unmount()
+
+  // Yours: only what you typed. A peer's message, and a summary, get none.
+  ui = await mount(userRow)
+  expect((await iconOf(ui, 'copy:u1')).display).toBe('none')
+  await ui.press({ key: 'copy:u1' })
+  expect(w.copied.at(-1)).toBe('hello')
+  await ui.unmount()
+  ui = await mount({ ...userRow, props: { ...USER.props, origin: { kind: 'peer' } } })
+  expect((await iconOf(ui, 'copy:u1')).hasButton).toBe(false)
+  await ui.unmount()
+  ui = await mount(replyRow('s', { isSummary: true }))
+  expect((await iconOf(ui, 'copy:m1')).hasButton).toBe(false)
+  await ui.unmount()
+
+  // `always`: shown all the time, dimmed, with no hover to wait for.
+  expect((await runEcm($, 'copy icons always')).text).toBe('copy icons always')
+  expect(w.store.copy).toBe('always') // kept across sessions
+  ui = await mount(replyRow('hi'))
+  icon = await iconOf(ui, 'copy:m1')
+  expect(icon.display).toBe('flex')
+  await ui.unmount()
+
+  // `off`: no icon at all; `on` is hover again; a bad word shows the state.
+  expect((await runEcm($, 'copy off')).text).toBe('copy icons off')
+  ui = await mount(replyRow('hi'))
+  expect((await iconOf(ui, 'copy:m1')).hasButton).toBe(false)
+  await ui.unmount()
+  expect((await runEcm($, 'copy on')).text).toBe('copy icons hover')
+  expect(w.store.copy).toBe('hover')
+  expect((await runEcm($, 'copy icons sideways')).text).toMatch(/copy icons are hover: \/ecm copy icons hover\|always\|off/)
+})
+
+test('with a bubble the message icon sits on its top border; saved settings are restored', async ($, on) => {
+  engineRow(on)
+  // An earlier session saved 'always' and bubbles on.
+  copyWorld(on, { copy: 'always', bubbles: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
+
+  // Claude's bubble is 40 + 6 = 46 wide: the icon sits 10 cells in from its right corner (36);
+  // yours is flush right, so 2 in. A bubble row also has the copy icon on, as 'always' was restored.
+  let ui = await mount(replyRow('x'.repeat(40)))
+  const reply = await iconOf(ui, 'copy:m1')
+  expect(reply.display).toBe('flex')
+  expect(reply.place?.left).toBe(36)
+  await ui.unmount()
+  ui = await mount({ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } })
+  expect((await iconOf(ui, 'copy:u1')).place?.right).toBe(2)
+  await ui.unmount()
+
+  // Too narrow for a bubble: the icon is back at the top-right corner.
+  ui = await mount({ ...replyRow('x'.repeat(40)), viewport: { columns: 30, rows: 40 } })
+  expect((await iconOf(ui, 'copy:m1')).place?.right).toBe(0)
+  await ui.unmount()
+})
+
+test('a code block has its own copy icon', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const mount = async (row: unknown) => (await $.ui.mount(row as never)) as unknown as Mounted
+
+  let ui = await mount(codeRow('const a = 1\nconst b = 2'))
+  const icon = await iconOf(ui, 'copycode:cb1')
+  expect(icon.display).toBe('none')
+  await ui.press({ key: 'copycode:cb1' })
+  expect(w.copied).toEqual(['const a = 1\nconst b = 2']) // the body alone
+  expect(w.toasts.at(-1)).toBe('copied the code')
+  await ui.unmount()
+
+  // A block still being written, or icons off: the engine's block alone.
+  ui = await mount(codeRow('const a', false))
+  expect((await iconOf(ui, 'copycode:cb1')).hasButton).toBe(false)
+  await ui.unmount()
+  await runEcm($, 'copy off')
+  ui = await mount(codeRow('const a = 1'))
+  expect((await iconOf(ui, 'copycode:cb1')).hasButton).toBe(false)
+  await ui.unmount()
+})
+
+test('/ecm copy last and image', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  w.rows = [
+    { role: 'user', text: 'q', toolUses: [] },
+    { role: 'assistant', text: 'plain last answer', toolUses: [] },
+    { role: 'assistant', text: '', toolUses: [] },
+  ]
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const ran: (readonly string[])[] = []
+  const written: string[] = []
+  const removed: string[] = []
+  on('process.run', (_, e) => {
+    ran.push(e.argv)
+
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-x\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.write', (_, e) => {
+    written.push(e.path)
+
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    removed.push(e.path)
+
+    return { value: undefined }
+  })
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // The last reply with text (the empty one after it is skipped).
+  expect((await runEcm($, 'copy last')).text).toMatch(/^copied the last reply \(17 characters\)/)
+  expect(w.copied.at(-1)).toBe('plain last answer')
+
+  // Image: none seen yet, then the one /img shows, as PNG bytes to a temp file and osascript.
+  expect((await runEcm($, 'copy image')).text).toBe('no picture seen yet')
+  await runEcm($, '/x/a.png', 'img')
+  expect((await runEcm($, 'copy image')).text).toBe('copied image')
+  expect(ran.find(argv => argv[0] === 'osascript')?.slice(1)).toEqual([
+    '-e',
+    'set the clipboard to (read (POSIX file "/tmp/ecm-x/copy.png") as «class PNGf»)',
+  ])
+  expect(written).toEqual(['/tmp/ecm-x/copy.png'])
+  expect(removed).toEqual(['/tmp/ecm-x/copy.png', '/tmp/ecm-x']) // cleaned up
+  expect(w.toasts.at(-1)).toBe('copied image')
+  expect((await runEcm($, 'nonsense')).text).toMatch(/usage/)
+})
+
+test('a picture\'s copy icon: beside the fold line on hover; macOS only; cleans up when osascript fails', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  let system = 'Linux'
+  let osaExit = 0
+  on('session.machine', () => ({ value: { sysname: system, release: '1', machine: 'x86_64' } as never }))
+  const ran: string[] = []
+  on('process.run', (_, e) => {
+    ran.push(e.argv[0]!)
+
+    return {
+      value: {
+        exitCode: e.argv[0] === 'osascript' ? osaExit : 0,
+        stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-y\n' : '',
+        stderr: osaExit === 0 ? '' : 'execution error: nope',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+  const removed: string[] = []
+  on('fs.write', () => ({ value: undefined }))
+  on('fs.remove', (_, e) => {
+    removed.push(e.path)
+
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = (await $.ui.mount(RESULT as never)) as unknown as Mounted
+  const icon = await iconOf(ui, 'copy-image:r:toolu_f')
+  expect(icon.hasButton).toBe(true)
+  expect(icon.display).toBe('none') // hover is the default
+  await ui.press({ key: 'copy-image:r:toolu_f' })
+  expect(w.toasts.at(-1)).toBe('could not copy image: copying an image needs macOS')
+  expect(ran).toEqual([]) // nothing was run off macOS
+
+  system = 'Darwin'
+  osaExit = 1
+  await ui.press({ key: 'copy-image:r:toolu_f' })
+  expect(w.toasts.at(-1)).toBe('could not copy image: execution error: nope')
+  expect(removed).toEqual(['/tmp/ecm-y/copy.png', '/tmp/ecm-y']) // still cleaned up
+  await ui.unmount()
+
+  // The band keeps the button visible: its `c` hotkey needs it on screen.
+  await runEcm($, 'copy off')
+  const off = (await $.ui.mount(RESULT as never)) as unknown as Mounted
+  expect((await iconOf(off, 'copy-image:r:toolu_f')).hasButton).toBe(false)
+  await off.unmount()
+})

@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Shown } from '../types'
 
@@ -17,6 +17,14 @@ const labels = atom({ plugin: 'ecm', key: 'labels' } as const, false, {
 // Off by default; /ecm bubbles on|off. Kept in $.store like `labels`.
 const bubbles = atom({ plugin: 'ecm', key: 'bubbles' } as const, false, {
   shape: 'bubbles-1',
+})
+// The copy icon on a message, a code block and a picture: shown while the pointer is
+// over it (`hover`), dimmed all the time (`always`), or not drawn (`off`). Kept in
+// $.store; the /ecm copy commands work whatever it is.
+type CopyMode = 'hover' | 'always' | 'off'
+const COPY_MODES: readonly string[] = ['hover', 'always', 'off']
+const copyIcons = atom({ plugin: 'ecm', key: 'copy' } as const, 'hover', {
+  shape: 'copy-2',
 })
 const folded = atom({ plugin: 'ecm', key: 'folded' } as const, {}, {
   shape: 'folded-1',
@@ -66,7 +74,7 @@ const isFolded = (rec: Record<string, boolean>, key: string) => rec[key] ?? rec[
 const toggle = ($: Call, key: string) =>
   update($, folded, rec => ({ ...rec, [key]: !isFolded(rec, key) }))
 
-type Item = { key: string; pic: Pic; path?: string; hotkey?: string }
+type Item = { key: string; pic: Pic; path?: string; hotkey?: string; copyHotkey?: string }
 type Elements = ReturnType<Call['ui']['resolve']>
 
 // Each picture is a button line (name, size, what a press does) and, unless it
@@ -79,8 +87,9 @@ const pictureRows = (
   items: Item[],
   columns: number,
   maxRows: number,
+  mode: CopyMode,
 ) =>
-  items.map(({ key, pic, path, hotkey }) => {
+  items.map(({ key, pic, path, hotkey, copyHotkey }) => {
     const isOpen = !isFolded(rec, key)
     const fit = fitCells(pic, columns, maxRows)
     const name = path === undefined ? 'image' : path.split('/').pop()
@@ -88,10 +97,33 @@ const pictureRows = (
     const hint = hotkey === undefined ? '' : ` [${hotkey}]`
     const label = `${isOpen ? '▾' : '▸'} ${name} ${pic.width}x${pic.height} — ${isOpen ? 'fold' : 'expand'}${hint}`
     const keys = hotkey === undefined ? {} : { hotkey }
+    const copyKeys = copyHotkey === undefined ? {} : { hotkey: copyHotkey }
+    const copyLabel = `⧉ copy image${copyHotkey === undefined ? '' : ` [${copyHotkey}]`}`
+    const copyButton = (
+      <Button
+        key={`copy-image:${key}`}
+        label={copyLabel}
+        plain
+        dimColor
+        onPress={press => copyImage($, pic, press.surface)}
+        {...copyKeys}
+      />
+    )
 
+    // The picture is the hover scope: the pointer anywhere over it shows the icon.
     return (
-      <Box flexDirection="column">
-        <Button key={`fold:${key}`} label={label} onPress={() => toggle($, key)} {...keys} />
+      <Box key={`hv:pic:${key}`} flexDirection="column">
+        <Box gap={1}>
+          <Button key={`fold:${key}`} label={label} onPress={() => toggle($, key)} {...keys} />
+          {mode === 'off' ? null : mode === 'always' ? (
+            copyButton
+          ) : (
+            // Beside the fold line, in the same row: showing it changes no row's height.
+            <Box display="none" hover={{ display: 'flex' }}>
+              {copyButton}
+            </Box>
+          )}
+        </Box>
         {isOpen && (
           <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
         )}
@@ -99,8 +131,24 @@ const pictureRows = (
     )
   })
 
+// The picture most recently made, for /ecm copy image.
+// ponytail: lost on reload; the pictures themselves are redrawn from the transcript.
+let lastPicture: Pic | null = null
+
 const once = (key: string, make: () => Promise<Pic | null>) => {
-  if (!memo.has(key)) memo.set(key, make().catch(() => null))
+  if (!memo.has(key)) {
+    memo.set(
+      key,
+      make().then(
+        pic => {
+          if (pic !== null) lastPicture = pic
+
+          return pic
+        },
+        () => null,
+      ),
+    )
+  }
 
   return memo.get(key)!
 }
@@ -200,6 +248,92 @@ const herdrHint = async ($: Call) => {
   $.ui.toast('In Herdr, pictures show as text only. Start Claude Code with CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1, or use /img --open <path>.')
 }
 
+// The fenced code blocks of a markdown text, their bodies only: no fence lines,
+// no language. CommonMark's rules: a fence is three or more backticks or tildes
+// (a backtick fence's info string has no backtick, so ```x``` on one line is
+// inline code); it closes on a bare fence of the same character, at least as
+// long, so a shorter fence line inside stays code; one left open runs to the end.
+// Indented code and inline code are not blocks.
+const codeBlocks = (text: string): string[] => {
+  const blocks: string[] = []
+  let open: { mark: string; length: number; indent: number; lines: string[] } | null = null
+  const close = () => {
+    if (open !== null && open.lines.some(line => line.trim() !== '')) blocks.push(open.lines.join('\n'))
+    open = null
+  }
+
+  for (const line of text.split('\n')) {
+    if (open === null) {
+      const fence = /^( *)(`{3,}|~{3,})(.*)$/.exec(line)
+      if (fence === null || (fence[2]![0] === '`' && fence[3]!.includes('`'))) continue
+      open = { mark: fence[2]![0]!, length: fence[2]!.length, indent: fence[1]!.length, lines: [] }
+      continue
+    }
+    const end = /^ {0,3}(`{3,}|~{3,}) *$/.exec(line)
+    if (end !== null && end[1]![0] === open.mark && end[1]!.length >= open.length) {
+      close()
+      continue
+    }
+    // The block's own indent comes off, as a list item's does.
+    open.lines.push(line.replace(new RegExp(`^ {0,${open.indent}}`), ''))
+  }
+  close()
+
+  return blocks
+}
+
+// Put `text` on the clipboard and say so in a toast; the words come back too, for
+// a command's reply. `surface` is the pressed one; a command has none.
+const copyText = async ($: Call, text: string, what: string, surface?: RenderSurface) => {
+  const done = await $.ui.copy(surface === undefined ? { text } : { text, surface }).catch(() => null)
+  const message =
+    done === null ? `could not copy ${what}` : done.isCopied ? `copied ${what}` : `could not copy ${what}: ${done.reason}`
+  $.ui.toast(message)
+
+  return message
+}
+
+// A picture on the clipboard as an image: PNG bytes to a temp file, then
+// AppleScript reads it as «class PNGf». macOS only (and the Mac running Claude
+// Code, not the one you SSH from); the file and its folder are removed after.
+const copyImage = async ($: Call, pic: Pic, surface?: RenderSurface) => {
+  void surface
+  const say = (message: string) => {
+    $.ui.toast(message)
+
+    return message
+  }
+  const system = await $.session.machine().then(m => m.sysname, () => '')
+  if (system !== 'Darwin') return say('could not copy image: copying an image needs macOS')
+
+  const tmp = (await $.process.run(['mktemp', '-d']).then(r => r.stdout.trim(), () => ''))
+  if (tmp === '') return say('could not copy image: no temp folder')
+  const file = `${tmp}/copy.png`
+  try {
+    await $.fs.write(file, { base64: pic.png })
+    const ran = await $.process.run(['osascript', '-e', `set the clipboard to (read (POSIX file "${file}") as «class PNGf»)`])
+
+    return say(ran.exitCode === 0 ? 'copied image' : `could not copy image: ${ran.stderr.trim().slice(0, 80)}`)
+  } catch {
+    return say('could not copy image')
+  } finally {
+    await $.fs.remove(file).catch(() => undefined)
+    await $.fs.remove(tmp).catch(() => undefined)
+  }
+}
+
+// The newest assistant row that has text (optionally: that has code), from the transcript.
+const lastReply = async ($: Call, hasCode = false) => {
+  const rows = await $.session.messages({ last: 60 }).catch(() => null)
+  if (rows === null || !Array.isArray(rows)) return undefined
+
+  for (const row of [...rows].reverse()) {
+    if (row.role === 'assistant' && row.text !== '' && (!hasCode || codeBlocks(row.text).length > 0)) return row.text
+  }
+
+  return undefined
+}
+
 // `/img fold|unfold` and `/ecm fold|unfold`: every picture, no click needed.
 const setFold = async ($: Call, isFold: boolean) => {
   await update($, folded, (): Record<string, boolean> => (isFold ? { '*': true } : {}))
@@ -239,6 +373,13 @@ const cells = (text: string) => {
 const bubbleWidth = (text: string, cap: number) =>
   Math.min(cap, Math.max(...text.split('\n').map(cells)) + 2 + 2 + 2)
 
+const copyMode = async ($: Call): Promise<CopyMode> => (await read($, copyIcons)) as CopyMode
+
+const setCopyMode = async ($: Call, mode: CopyMode) => {
+  await update($, copyIcons, () => mode)
+  await $.store.set('copy', mode)
+}
+
 const setBubbles = async ($: Call, isOn: boolean) => {
   await update($, bubbles, () => isOn)
   await $.store.set('bubbles', isOn)
@@ -253,12 +394,14 @@ export const register: Register = on => {
     })
     await $.command.register({
       name: 'ecm',
-      description: 'ecm mods: fold | unfold pictures, labels and bubbles on | off',
-      argumentHint: 'fold | unfold | labels on|off | bubbles on|off',
+      description: 'ecm mods: fold | unfold pictures, labels, bubbles, copy',
+      argumentHint: 'fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|last|code [n]|image',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
     if ((await $.store.get('bubbles').catch(() => undefined)) === true) await update($, bubbles, () => true)
+    const savedCopy = await $.store.get('copy').catch(() => undefined)
+    if (typeof savedCopy === 'string' && COPY_MODES.includes(savedCopy)) await update($, copyIcons, () => savedCopy)
     await herdrHint($)
 
     return next(e)
@@ -272,13 +415,46 @@ export const register: Register = on => {
 
   on('command.run', { command: 'ecm' }, async ($, e) => {
     const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
-    const [word, rest] = e.args.trim().split(/\s+/)
+    const [word, rest, third] = e.args.trim().split(/\s+/)
 
     if (word === 'fold' || word === 'unfold') return say(await setFold($, word === 'fold'))
     if (word === 'labels' && (rest === 'on' || rest === 'off')) {
       await setLabels($, rest === 'on')
 
       return say(`labels ${rest}`)
+    }
+    if (word === 'copy') {
+      // /ecm copy icons hover|always|off (on = hover): when the copy icons show.
+      if (rest === 'icons' || rest === 'on' || rest === 'off') {
+        const wanted = rest === 'icons' ? third : rest === 'on' ? 'hover' : 'off'
+        if (wanted === undefined || !COPY_MODES.includes(wanted)) {
+          return say(`copy icons are ${await copyMode($)}: /ecm copy icons hover|always|off`)
+        }
+        await setCopyMode($, wanted as CopyMode)
+
+        return say(`copy icons ${wanted}`)
+      }
+      if (rest === 'last') {
+        const text = await lastReply($)
+
+        return say(text === undefined ? 'no reply to copy yet' : await copyText($, text, `the last reply (${text.length} characters)`))
+      }
+      if (rest === 'code') {
+        const text = await lastReply($, true)
+        const blocks = text === undefined ? [] : codeBlocks(text)
+        if (blocks.length === 0) return say('no code block in a recent reply')
+        // No number: the last block, which is usually the finished one.
+        const n = third === undefined ? blocks.length : Number(third)
+        const block = blocks[n - 1]
+        if (!Number.isInteger(n) || block === undefined) return say(`there are ${blocks.length} code blocks in the last reply: /ecm copy code 1..${blocks.length}`)
+
+        return say(await copyText($, block, `code ${n} of ${blocks.length}`))
+      }
+      if (rest === 'image') {
+        return say(lastPicture === null ? 'no picture seen yet' : await copyImage($, lastPicture))
+      }
+
+      return say(`copy icons are ${await copyMode($)}: /ecm copy icons hover|always|off · last · code [n] · image`)
     }
     if (word === 'bubbles' && (rest === 'on' || rest === 'off')) {
       await setBubbles($, rest === 'on')
@@ -288,7 +464,7 @@ export const register: Register = on => {
     if (word === 'bubbles') return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'} (/ecm bubbles on|off)`)
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off')
+    return say('usage: /ecm fold | unfold | labels on|off | bubbles on|off | copy icons hover|always|off|last|code [n]|image')
   })
 
   // Manual: /img <path> pins a picture above the prompt, /img off hides it.
@@ -322,6 +498,7 @@ export const register: Register = on => {
     const pic = await toPng($, { path }).catch(() => null)
     if (pic === null) return say(`img: not a picture I can show: ${path}`)
 
+    lastPicture = pic
     const box: Shown = { ...pic, path }
     await update($, shown, () => box)
 
@@ -336,7 +513,7 @@ export const register: Register = on => {
     const { Box, Button } = ui
     const rec = await read($, folded)
     // The fold line and the hide button take one row between them.
-    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path, hotkey: 'f' }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1))
+    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path, hotkey: 'f', copyHotkey: 'c' }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1), (await copyMode($)) === 'off' ? 'off' : 'always')
 
     return (
       <Box flexDirection="column">
@@ -359,7 +536,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pictureRows($, $.ui.resolve(e), rec, [item], (e.viewport?.columns ?? 80) - 4, MAX_ROWS)}
+        {pictureRows($, $.ui.resolve(e), rec, [item], (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($))}
       </Box>
     )
   })
@@ -383,7 +560,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS)}
+        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($))}
       </Box>
     )
   })
@@ -408,7 +585,88 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS)}
+        {pictureRows($, $.ui.resolve(e), rec, items, (e.viewport?.columns ?? 80) - 4, MAX_ROWS, await copyMode($))}
+      </Box>
+    )
+  })
+
+  // Copy icons: `⧉ copy` on a message, `⧉ copy code` on a code block. The raw text
+  // (markdown as written, no wrapping, no border) goes on the clipboard. The icon
+  // is a Box that is `display: none` until the pointer is over its keyed parent
+  // (the terminal applies this itself, no hook runs), placed `absolute` so showing
+  // it moves no row. Registered before the labels and bubbles hooks so they sit
+  // outside them.
+  const icon = (
+    { Box }: Elements,
+    mode: CopyMode,
+    place: { top?: number; left?: number; right?: number },
+    button: unknown,
+  ) => (
+    <Box position="absolute" top={0} {...place} display={mode === 'always' ? 'flex' : 'none'} {...(mode === 'hover' ? { hover: { display: 'flex' } } : {})}>
+      {button as never}
+    </Box>
+  )
+
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    const mode = await copyMode($)
+    if (e.props.origin.kind !== 'composer' || mode === 'off') return next(e)
+
+    const ui = $.ui.resolve(e)
+    const { Box, Button } = ui
+    const text = e.props.text
+    // A bubble ends at the right edge: its icon goes on the top border, inside the corner.
+    const isBubble = (await read($, bubbles)) && (e.viewport?.columns ?? 100) >= MIN_BUBBLE_COLUMNS
+
+    return (
+      <Box key={`hv:${e.requestId}`} flexDirection="column">
+        {await next(e)}
+        {icon(ui, mode, { right: isBubble ? 2 : 0 }, (
+          <Button key={`copy:${e.requestId}`} label="⧉ copy" plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
+        ))}
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    const mode = await copyMode($)
+    if (e.props.isSummary === true || mode === 'off') return next(e)
+
+    const ui = $.ui.resolve(e)
+    const { Box, Button } = ui
+    const text = e.props.text
+    const columns = e.viewport?.columns ?? 100
+    // With a bubble the icon sits on its top border, a little in from the right corner.
+    const place =
+      (await read($, bubbles)) && columns >= MIN_BUBBLE_COLUMNS
+        ? { left: Math.max(2, bubbleWidth(text, Math.floor(columns * 0.8)) - 10) }
+        : { right: 0 }
+
+    return (
+      <Box key={`hv:${e.requestId}`} flexDirection="column">
+        {await next(e)}
+        {icon(ui, mode, place, (
+          <Button key={`copy:${e.requestId}`} label="⧉ copy" plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
+        ))}
+      </Box>
+    )
+  })
+
+  // A top-level fenced block of a reply is its own component, so it gets its own
+  // icon (one inside a list or a quote is not asked here; /ecm copy code reaches it).
+  on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
+    const mode = await copyMode($)
+    if (!e.props.isClosed || mode === 'off') return next(e)
+
+    const ui = $.ui.resolve(e)
+    const { Box, Button } = ui
+    const source = e.props.source
+
+    return (
+      <Box key={`hv:${e.requestId}`} flexDirection="column">
+        {await next(e)}
+        {icon(ui, mode, { right: 0 }, (
+          <Button key={`copycode:${e.requestId}`} label="⧉ copy code" plain dimColor onPress={press => copyText($, source, 'the code', press.surface)} />
+        ))}
       </Box>
     )
   })

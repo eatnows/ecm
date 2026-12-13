@@ -10,6 +10,8 @@ declare module 'claude-code' {
       labels: Shaped<boolean>
       // Whether the person's text is a right bubble and Claude's a left one; also kept in $.store.
       bubbles: Shaped<boolean>
+      // When the copy icons show: 'hover', 'always' or 'off'; also kept in $.store.
+      copy: Shaped<string>
     }
   }
 }
