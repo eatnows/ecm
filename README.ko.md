@@ -19,6 +19,14 @@ Claude Code 2.1.275 이상이 필요합니다. 2.1.346 의 macOS 에서 개발·
 - **대화창 안의 그림.** Claude 가 `Read` 로 읽은 이미지, 답변 속 그림 경로, 프롬프트에 첨부한 이미지를 메시지 아래에 실제 픽셀로 그리며
   각각 접기 버튼이 있습니다. `/ecm img <경로>` 는 프롬프트 위에 그림을 고정합니다.
 
+![내 메시지는 오른쪽, Claude 답변은 왼쪽의 말풍선, 굵은 막대](docs/images/bubbles.png)
+
+![회색 배경의 코드블록과 복사 아이콘](docs/images/code-block.png)
+
+![Claude 말풍선 안에 맞는 마크다운 표](docs/images/table.png)
+
+이 이미지는 실제 터미널 출력(실행 중인 세션의 글자와 색)을 등폭 글꼴로 다시 그린 것이며, 터미널 창의 스크린샷이 아닙니다. 글꼴과 테마에 따라 모양이 다를 수 있습니다.
+
 Claude Code 가 그리는 줄을 대체하지 않습니다. 그 줄을 틀로 감싸거나 옆에 줄을 덧붙이므로 마크다운, 색, 코드블록은 Claude Code 가 그리는 그대로입니다.
 
 ## 설치
@@ -85,6 +93,8 @@ claude plugin marketplace remove eatnows-claude-mod   # 선택: 마켓플레이�
 ## 명령
 
 모두 `/ecm` 아래에 있습니다. 인자 없이 쓰면(`/ecm bubbles`, `/ecm quote`, `/ecm labels`) 현재 설정을 보여 줍니다.
+
+![대화창에 답하는 /ecm 명령](docs/images/commands.png)
 
 | 명령 | 동작 |
 | --- | --- |

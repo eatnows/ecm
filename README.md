@@ -22,6 +22,15 @@ Requires Claude Code 2.1.275 or later. Developed and tested on 2.1.346, on macOS
   attach to a prompt are drawn as real pixels under the message, each with a fold button. `/ecm img <path>` pins a
   picture above the prompt.
 
+![Your message on the right, Claude's reply on the left, each in a bubble with a bold bar](docs/images/bubbles.png)
+
+![A fenced code block on a grey background, with its copy icon](docs/images/code-block.png)
+
+![A markdown table that fits inside Claude's bubble](docs/images/table.png)
+
+The images are renders of real terminal output (the text and colours of a live session, drawn with a monospace font),
+not screenshots of a terminal window. Fonts and themes change how it looks.
+
 Claude Code's own rows are not replaced. The mod draws a frame around them or adds a row next to them, so markdown,
 colours and code blocks stay as Claude Code draws them.
 
@@ -92,6 +101,8 @@ claude plugin marketplace remove eatnows-claude-mod   # optional: also forget th
 
 Everything is under `/ecm`. A command with no argument (`/ecm bubbles`, `/ecm quote`, `/ecm labels`) shows the current
 setting.
+
+![/ecm commands answering in the transcript](docs/images/commands.png)
 
 | Command | Does |
 | --- | --- |
