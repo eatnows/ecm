@@ -101,6 +101,11 @@ const BARS = {
 // cannot read the terminal's theme, so it is made for dark themes. The engine draws no background of its own behind
 // code, only syntax colours on the text.
 const CODE_BG = '#303030'
+// A message copied as a picture ("card"): its second icon, its width in cells and its height limit. The glyph is one
+// cell in JetBrains Mono (Ghostty's default font), like the copy icon's padding assumes of a one-cell glyph.
+const CARD_GLYPH = '◫'
+const CARD_COLS = 80
+const CARD_MAX_ROWS = 200
 const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 // An absolute or ~ path to a picture; not the tail of a URL.
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
@@ -360,7 +365,129 @@ const copyText = async ($: Call, text: string, what: string, surface?: RenderSur
 // A picture on the clipboard as an image: PNG bytes to a temp file, then
 // AppleScript reads it as «class PNGf». macOS only (and the Mac running Claude
 // Code, not the one you SSH from); the file and its folder are removed after.
-const copyImage = async ($: Call, pic: Pic, surface?: RenderSurface) => {
+// A message as a picture, drawn on macOS by `osascript -l JavaScript` (AppKit and CoreGraphics, nothing to install).
+// The layout is done here, in cells, so the script only draws: each character at its column, a code line on a darker
+// band, the bar on the side the message sits (Claude's left, yours right). The text is shown as written: markdown is
+// not interpreted, except that the fence lines of a code block are left out and its lines get the code background.
+type Card = { cols: number; side: 'left' | 'right'; lines: { cs: [string, number][]; code: boolean }[]; truncated: boolean }
+
+// One line cut to the card's width: at the last space that fits (the space is dropped), else at the edge; a code line is
+// always cut at the edge. Each part keeps (character, column) pairs counted from its own start.
+const wrapCells = (raw: string, isCode: boolean) => {
+  const out: [string, number][][] = []
+  let cur: [string, number][] = []
+  let col = 0
+  for (const ch of Array.from(raw)) {
+    const w = cells(ch)
+    if (w === 0) continue
+    if (col + w > CARD_COLS) {
+      const at = isCode ? -1 : cur.map(([c]) => c).lastIndexOf(' ')
+      const head = at > 0 ? cur.slice(0, at) : cur
+      const tail = at > 0 ? cur.slice(at + 1) : []
+      out.push(head)
+      const shift = tail.length > 0 ? tail[0]![1] : 0
+      cur = tail.map(([c, x]) => [c, x - shift] as [string, number])
+      col = cur.length > 0 ? cur[cur.length - 1]![1] + cells(cur[cur.length - 1]![0]) : 0
+    }
+    cur.push([ch, col])
+    col += w
+  }
+  out.push(cur)
+
+  return out
+}
+
+const cardSpec = (text: string, side: 'left' | 'right'): Card => {
+  const rows: { cs: [string, number][]; code: boolean }[] = []
+  let fenced = false
+  for (const raw of text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')) {
+    if (/^\s*(?:```|~~~)/.test(raw)) {
+      fenced = !fenced
+      continue
+    }
+    for (const part of wrapCells(raw, fenced)) rows.push({ cs: part.filter(([ch]) => ch !== ' '), code: fenced })
+  }
+  while (rows.length > 0 && rows[rows.length - 1]!.cs.length === 0 && !rows[rows.length - 1]!.code) rows.pop()
+  const truncated = rows.length > CARD_MAX_ROWS
+
+  return { cols: CARD_COLS, side, lines: rows.slice(0, CARD_MAX_ROWS), truncated }
+}
+
+// The drawing script. Pixel size is twice the point size; the whole picture stays under 8000 pixels high.
+const CARD_JS = [
+  "ObjC.import('Cocoa'); ObjC.import('CoreGraphics')",
+  'function run(argv) {',
+  '  const spec = JSON.parse($.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null).js)',
+  '  const S = 2, CW = 9.6, LH = 19, PADX = 20, PADY = 14, BAR = 7, INNER = 12',
+  '  const cols = spec.cols, rows = spec.lines.length, right = spec.side === "right"',
+  '  const FW = BAR + (cols + 2) * CW + 2 * INNER, FH = rows * LH + 16',
+  '  const W = Math.ceil(FW + 2 * PADX), H = Math.ceil(FH + 2 * PADY)',
+  '  const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(',
+  "    null, W * S, H * S, 8, 4, true, false, 'NSDeviceRGBColorSpace', 0, 0)",
+  '  const ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep)',
+  '  $.NSGraphicsContext.setCurrentContext(ctx)',
+  '  const cg = ctx.CGContext',
+  '  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)',
+  '  const fill = (hex, x, y, w, h) => {',
+  '    const c = rgb(hex)',
+  '    $.CGContextSetRGBFillColor(cg, c[0], c[1], c[2], 1)',
+  '    $.CGContextFillRect(cg, { origin: { x: x * S, y: (H - y - h) * S }, size: { width: w * S, height: h * S } })',
+  '  }',
+  '  fill(spec.bg, 0, 0, W, H)',
+  '  const c0 = rgb(spec.fg)',
+  '  const attrs = $.NSMutableDictionary.dictionary',
+  "  attrs.setObjectForKey($.NSFont.fontWithNameSize('Menlo', 13 * S), $.NSFontAttributeName)",
+  '  attrs.setObjectForKey($.NSColor.colorWithDeviceRedGreenBlueAlpha(c0[0], c0[1], c0[2], 1), $.NSForegroundColorAttributeName)',
+  '  const x = PADX, lineW = FW - BAR',
+  '  const lx = right ? x : x + BAR, bx = right ? x + FW - BAR : x',
+  '  fill(spec.color, bx, PADY, BAR, FH)',
+  '  fill(spec.color, lx, PADY, lineW, 1); fill(spec.color, lx, PADY + FH - 1, lineW, 1)',
+  '  fill(spec.color, right ? lx : lx + lineW - 1, PADY, 1, FH)',
+  '  const x0 = lx + INNER, y0 = PADY + 8',
+  '  spec.lines.forEach((ln, r) => {',
+  '    if (ln.code) fill(spec.codeBg, lx + 6, y0 + r * LH - 2, lineW - 12, LH)',
+  '    for (const cc of ln.cs) $(cc[0]).drawAtPointWithAttributes({ x: (x0 + cc[1] * CW) * S, y: (H - (y0 + r * LH) - 14) * S }, attrs)',
+  '  })',
+  '  rep.representationUsingTypeProperties($.NSPNGFileType, $()).writeToFileAtomically(argv[1], true)',
+  '  return W + "x" + H',
+  '}',
+].join('\n')
+
+// Draw a message and put the picture on the clipboard, as `copyImage` does. Everything stays on this machine; the
+// message is in the temp folder only while the picture is drawn, and the folder is removed whatever happens.
+const copyCard = async ($: Call, text: string, side: 'left' | 'right') => {
+  const say = (message: string) => {
+    $.ui.toast(message)
+
+    return message
+  }
+  const system = await $.session.machine().then(m => m.sysname, () => '')
+  if (system !== 'Darwin') return say('could not copy card: drawing a card needs macOS')
+  if (text.trim() === '') return say('could not copy card: nothing to draw')
+
+  const tmp = await $.process.run(['mktemp', '-d']).then(r => r.stdout.trim(), () => '')
+  if (tmp === '') return say('could not copy card: no temp folder')
+  const files = ['card.js', 'spec.json', 'card.png'].map(name => `${tmp}/${name}`)
+  try {
+    const spec = cardSpec(text, side)
+    await $.fs.write(files[0]!, CARD_JS)
+    await $.fs.write(files[1]!, JSON.stringify({ ...spec, bg: '#1e1e1e', fg: '#d4d4d4', codeBg: CODE_BG, color: side === 'left' ? CLAUDE_COLOR : USER_COLOR }))
+    const ran = await $.process.run(['osascript', '-l', 'JavaScript', files[0]!, files[1]!, files[2]!])
+    if (ran.exitCode !== 0) return say(`could not copy card: ${ran.stderr.trim().slice(0, 80)}`)
+    const { base64 } = await $.fs.read(files[2]!, { as: 'bytes' })
+    const size = pngSize(base64)
+    if (size === null) return say('could not copy card: no picture was drawn')
+
+    return await copyImage($, { png: base64, ...size }, undefined, spec.truncated ? ` (cut at ${CARD_MAX_ROWS} lines)` : '')
+  } catch {
+    return say('could not copy card')
+  } finally {
+    for (const file of files) await $.fs.remove(file).catch(() => undefined)
+    await $.fs.remove(tmp).catch(() => undefined)
+  }
+}
+
+const copyImage = async ($: Call, pic: Pic, surface?: RenderSurface, note = '') => {
   void surface
   const say = (message: string) => {
     $.ui.toast(message)
@@ -377,7 +504,7 @@ const copyImage = async ($: Call, pic: Pic, surface?: RenderSurface) => {
     await $.fs.write(file, { base64: pic.png })
     const ran = await $.process.run(['osascript', '-e', `set the clipboard to (read (POSIX file "${file}") as «class PNGf»)`])
 
-    return say(ran.exitCode === 0 ? 'copied image: paste it in the prompt with Ctrl+V' : `could not copy image: ${ran.stderr.trim().slice(0, 80)}`)
+    return say(ran.exitCode === 0 ? `copied image${note}: paste it in the prompt with Ctrl+V` : `could not copy image: ${ran.stderr.trim().slice(0, 80)}`)
   } catch {
     return say('could not copy image')
   } finally {
@@ -598,6 +725,18 @@ const isGlyph = (text: string) => {
 // one cell, and a hair or thin space, U+200A or U+2009, is counted as a whole cell.)
 const labelFor = (glyph: string) => (cells(glyph) === 1 ? ` ${glyph}   ` : ` ${glyph} `)
 
+// The last thing you typed: a user row with text of its own (a tool's result is a user row with none), not a slash command.
+const lastUserText = async ($: Call) => {
+  const rows = await $.session.messages({ last: 60 }).catch(() => null)
+  if (rows === null || !Array.isArray(rows)) return undefined
+
+  for (const row of [...rows].reverse()) {
+    if (row.role === 'user' && row.text.trim() !== '' && !row.text.trimStart().startsWith('/')) return row.text
+  }
+
+  return undefined
+}
+
 const iconLabel = async ($: Call) => {
   const glyph = (await read($, copyGlyph)) as string
 
@@ -705,7 +844,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ecm',
       description: 'ecm mods: pictures (img, fold, unfold), labels, bubbles, quote, copy',
-      argumentHint: 'img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image',
+      argumentHint: 'img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
@@ -777,11 +916,18 @@ export const register: Register = on => {
 
         return say(await copyText($, block, `code ${n} of ${blocks.length}`))
       }
+      // /ecm copy card [user]: Claude's last reply (or your last message) drawn as a picture.
+      if (rest === 'card') {
+        const mine = third === 'user'
+        const text = mine ? await lastUserText($) : await lastReply($)
+
+        return say(text === undefined ? (mine ? 'no message of yours to draw yet' : 'no reply to draw yet') : await copyCard($, text, mine ? 'right' : 'left'))
+      }
       if (rest === 'image') {
         return say(lastPicture === null ? 'no picture seen yet' : await copyImage($, lastPicture))
       }
 
-      return say(`copy icons are ${await copyMode($)}: /ecm copy icons hover|always|off · last · code [n] · image`)
+      return say(`copy icons are ${await copyMode($)}: /ecm copy icons hover|always|off · last · code [n] · image · card [user]`)
     }
     if (word === 'quote' && (rest === 'on' || rest === 'off')) {
       await setQuote($, rest === 'on')
@@ -797,7 +943,7 @@ export const register: Register = on => {
     if (word === 'bubbles') return say(`bubbles are ${(await read($, bubbles)) ? 'on' : 'off'} (/ecm bubbles on|off)`)
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image')
+    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]')
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -967,7 +1113,10 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, isBubble ? 'right' : 'left', (
-          <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
+          <Box>
+            <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'your message', press.surface)} />
+            <Button key={`card:${e.requestId}`} label={labelFor(CARD_GLYPH)} plain dimColor onPress={() => copyCard($, text, 'right')} />
+          </Box>
         ))}
       </Box>
     )
@@ -986,7 +1135,10 @@ export const register: Register = on => {
       <Box key={`hv:${e.requestId}`} flexDirection="column">
         {await next(e)}
         {iconRow(ui, mode, 'left', (
-          <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
+          <Box>
+            <Button key={`copy:${e.requestId}`} label={label} plain dimColor onPress={press => copyText($, text, 'the reply', press.surface)} />
+            <Button key={`card:${e.requestId}`} label={labelFor(CARD_GLYPH)} plain dimColor onPress={() => copyCard($, text, 'left')} />
+          </Box>
         ))}
       </Box>
     )

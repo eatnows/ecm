@@ -1260,3 +1260,96 @@ test('a prompt with no attachment draws no picture under your message', async ($
   expect((await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key).startsWith('fold:'))).toEqual([])
   await ui.unmount()
 })
+
+// A message as a picture: laid out here in cells (wrapped at 80, fences dropped, code lines marked), drawn by an osascript
+// script from a spec written to a temp folder, and put on the clipboard like any picture; the folder is removed after.
+test('/ecm copy card draws a reply or your message, on macOS, and cleans up', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  w.rows = [
+    { role: 'user', text: 'my question 한글', toolUses: [] },
+    { role: 'user', text: '', toolUses: [] }, // a tool's result: no text of its own
+    { role: 'assistant', text: `see:\n\n\`\`\`py\nx = 1\n\`\`\`\n\n${'word '.repeat(30)}`, toolUses: [] },
+    { role: 'user', text: '/ecm copy card', toolUses: [] }, // a slash command is not what you said
+  ]
+  let system = 'Darwin'
+  on('session.machine', () => ({ value: { sysname: system, release: '25', machine: 'arm64' } as never }))
+  const ran: (readonly string[])[] = []
+  const files = new Map<string, string>()
+  const removed: string[] = []
+  let osaExit = 0
+  on('process.run', (_, e) => {
+    ran.push(e.argv)
+
+    return { value: { exitCode: e.argv.includes('-l') ? osaExit : 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-c\n' : '', stderr: osaExit === 0 ? '' : 'boom', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    removed.push(e.path)
+
+    return { value: undefined }
+  })
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // Claude's reply: a left (orange) card.
+  expect((await runEcm($, 'copy card')).text).toBe('copied image: paste it in the prompt with Ctrl+V')
+  const osa = ran.find(argv => argv[0] === 'osascript' && argv.includes('-l'))!
+  expect(osa.slice(0, 3)).toEqual(['osascript', '-l', 'JavaScript'])
+  expect(osa.slice(3)).toEqual(['/tmp/ecm-c/card.js', '/tmp/ecm-c/spec.json', '/tmp/ecm-c/card.png'])
+  expect(files.get('/tmp/ecm-c/card.js')).toContain('drawAtPointWithAttributes')
+  const spec = JSON.parse(files.get('/tmp/ecm-c/spec.json')!)
+  expect(spec).toMatchObject({ cols: 80, side: 'left', color: '#D97757', bg: '#1e1e1e', codeBg: '#303030', truncated: false })
+  const text = spec.lines.map((l: { cs: [string, number][] }) => l.cs.map(([c]) => c).join(''))
+  // Fence lines are gone, the code line is marked, the long line is cut at a space under 80 cells, nothing is lost.
+  expect(spec.lines.map((l: { code: boolean }) => l.code)).toEqual([false, false, true, false, false, false])
+  expect(text.slice(0, 3)).toEqual(['see:', '', 'x=1'])
+  expect(text[4]!.length).toBeLessThanOrEqual(80)
+  expect(text.slice(4).join('')).toBe('word'.repeat(30))
+  // Gone afterwards: the clipboard copy's own file and folder, then every file of the card, then its folder (the mock
+  // hands both the same folder name).
+  expect(removed).toEqual(['/tmp/ecm-c/copy.png', '/tmp/ecm-c', '/tmp/ecm-c/card.js', '/tmp/ecm-c/spec.json', '/tmp/ecm-c/card.png', '/tmp/ecm-c'])
+
+  // Yours: the last thing you typed (not a tool result, not a slash command): a right (grey) card; Hangul is two cells.
+  files.clear()
+  removed.length = 0
+  await runEcm($, 'copy card user')
+  const mine = JSON.parse(files.get('/tmp/ecm-c/spec.json')!)
+  expect(mine).toMatchObject({ side: 'right', color: '#8A8A8A' })
+  expect(mine.lines[0].cs.map(([c, x]: [string, number]) => `${c}${x}`).join(' ')).toBe('m0 y1 q3 u4 e5 s6 t7 i8 o9 n10 한12 글14')
+
+  // A long message is cut at 200 lines, and the toast says so.
+  w.rows = [{ role: 'assistant', text: Array.from({ length: 260 }, (_, i) => `line ${i}`).join('\n'), toolUses: [] }]
+  expect((await runEcm($, 'copy card')).text).toBe('copied image (cut at 200 lines): paste it in the prompt with Ctrl+V')
+  expect(JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines).toHaveLength(200)
+
+  // Nothing to draw; a failed drawing cleans up too and says why; not macOS.
+  w.rows = []
+  expect((await runEcm($, 'copy card')).text).toBe('no reply to draw yet')
+  expect((await runEcm($, 'copy card user')).text).toBe('no message of yours to draw yet')
+  w.rows = [{ role: 'assistant', text: 'hi', toolUses: [] }]
+  osaExit = 1
+  removed.length = 0
+  expect((await runEcm($, 'copy card')).text).toBe('could not copy card: boom')
+  expect(removed).toEqual(['/tmp/ecm-c/card.js', '/tmp/ecm-c/spec.json', '/tmp/ecm-c/card.png', '/tmp/ecm-c'])
+  system = 'Linux'
+  expect((await runEcm($, 'copy card')).text).toBe('could not copy card: drawing a card needs macOS')
+})
+
+test('a message has a second icon beside the copy icon: copy as a picture', async ($, on) => {
+  engineRow(on)
+  copyWorld(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  for (const [row, key] of [[replyRow('hi'), 'card:m1'], [{ ...USER, requestId: 'u1', viewport: { columns: 100, rows: 40 } }, 'card:u1']] as const) {
+    const ui = (await $.ui.mount(row as never)) as unknown as Mounted
+    const card = await iconOf(ui, key)
+    expect(card.hasButton).toBe(true)
+    expect(card.label).toBe(' ◫   ') // one cell, in JetBrains Mono; padded like the copy icon
+    await ui.unmount()
+  }
+})

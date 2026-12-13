@@ -18,6 +18,8 @@ Requires Claude Code 2.1.275 or later. Developed and tested on 2.1.346, on macOS
 - **Copy icons.** A small `⧉` under a message, a code block or a picture appears when the pointer is over it, and
   copies that one thing: the message's raw markdown, the code alone, or the picture as an image.
 - **Code block background.** Fenced code in a reply is drawn on a grey rectangle.
+- **Message as a picture.** A second icon, `◫`, next to a message's copy icon draws that message as a picture (monospace text
+  in a bubble shape: orange bar for Claude, grey for you) and puts it on the clipboard, to paste into a chat or a document.
 - **Pictures in the transcript.** Images Claude reads with `Read`, picture paths in Claude's replies, and images you
   attach to a prompt are drawn as real pixels under the message, each with a fold button. `/ecm img <path>` pins a
   picture above the prompt.
@@ -27,6 +29,8 @@ Requires Claude Code 2.1.275 or later. Developed and tested on 2.1.346, on macOS
 ![A fenced code block on a grey background, with its copy icon](docs/images/code-block.png)
 
 ![A markdown table that fits inside Claude's bubble](docs/images/table.png)
+
+![A reply drawn as a picture by the second icon, to paste elsewhere](docs/images/card.png)
 
 The images are renders of real terminal output (the text and colours of a live session, drawn with a monospace font),
 not screenshots of a terminal window. Fonts and themes change how it looks.
@@ -137,6 +141,8 @@ setting.
 | `/ecm copy last` | Copy Claude's last reply. |
 | `/ecm copy code [n]` | Copy a code block of the last reply that has one; no number means the last block. |
 | `/ecm copy image` | Copy the last picture the mod showed, as an image (macOS). |
+| `/ecm copy card` | Draw Claude's last reply as a picture and copy it (macOS). |
+| `/ecm copy card user` | The same for the last message you typed. |
 | `/ecm img <path>` | Pin a picture above the prompt. |
 | `/ecm img --open <path>` | Open an image file (absolute path) in the default app. |
 | `/ecm img off` | Remove the pinned picture. `/ecm img` alone shows usage. |
@@ -150,6 +156,7 @@ Keys on the pinned picture's band: `f` fold, `h` hide, `c` copy. They work once 
 | Over | The icon sits | Copies |
 | --- | --- | --- |
 | Your message, Claude's reply | on a row of its own just below it, two cells in from the left (from the right for your bubble) | the raw text, markdown as written |
+| Your message, Claude's reply, second icon `◫` | right after the copy icon | the message drawn as a picture (see below) |
 | A code block | on the row just below the block | the code only: no fence lines, no language |
 | A picture | on a row just below the picture (beside its fold line with `/ecm copy icons always`) | the picture, as an image |
 
@@ -217,6 +224,10 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
 - Not framed: slash command lines, notifications, other sessions' messages, summaries, and blocks with no text.
 - A bubble adds two rows to a message's height.
 - A code block inside a list or a quote has no icon of its own; use `/ecm copy code n`.
+- A message card is drawn on macOS only (`osascript -l JavaScript` with AppKit, nothing to install), from the message's text, so it is
+  not the screen: markdown is not interpreted (`**bold**` and tables stay as written; only the fence lines of a code block are
+  left out and its lines get the code background), lines wrap at 80 cells, and it is cut at 200 lines with a note in the toast.
+  The message stays on this machine: it is in a temporary folder while the picture is drawn, and the folder is removed after.
 - Copying an image, and converting non-PNG pictures, need macOS (`osascript`, `sips`). Without `sips` only PNGs under
   2 MiB are shown. Copying happens on the machine Claude Code runs on, so over SSH it is not your clipboard.
 - `⧉` (U+29C9) is missing from common terminal fonts, so a fallback font draws it, sometimes wider than a cell. It has
