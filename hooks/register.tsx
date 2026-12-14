@@ -437,7 +437,10 @@ const copyText = async ($: Call, text: string, what: string, surface?: RenderSur
 // not interpreted, except that the fence lines of a code block are left out and its lines get the code background.
 // A character of a card: the character, its column, its width in cells and, when it has any, its style (the ST_ flags).
 type CardChar = [string, number, number] | [string, number, number, number]
-type Card = { cols: number; side: 'left' | 'right'; lines: { cs: CardChar[]; code: boolean; quote?: true }[]; truncated: boolean }
+// A line of a table drawn as a grid carries `grid`: the columns of its vertical lines and, for a line that is only a rule, which
+// (the top, between rows, the bottom).
+type CardGrid = { bars: number[]; rule?: 'top' | 'mid' | 'bot' }
+type Card = { cols: number; side: 'left' | 'right'; lines: { cs: CardChar[]; code: boolean; quote?: true; grid?: CardGrid }[]; truncated: boolean }
 
 // What a character of a card is besides plain: the drawing script (CARD_JS) turns each flag into a font, a colour or a mark.
 const ST_BOLD = 1
@@ -450,14 +453,14 @@ const ST_HEAD = 16
 // always cut at the edge. The line starts at column `first` and each further part at `hang` (a list item's text hangs under
 // its first word). Each part keeps (character, column, style) triples counted from its own start; `cardSpec` then adds the
 // character's width in cells (2 for Hangul and the like), which the drawing script needs to size and centre a wide one.
-const wrapCells = (chars: [string, number][], isCode: boolean, first = 0, hang = 0) => {
+const wrapCells = (chars: [string, number][], isCode: boolean, first = 0, hang = 0, limit = CARD_COLS) => {
   const out: [string, number, number][][] = []
   let cur: [string, number, number][] = []
   let col = first
   for (const [ch, st] of chars) {
     const w = cells(ch)
     if (w === 0) continue
-    if (col + w > CARD_COLS) {
+    if (col + w > limit) {
       const at = isCode ? -1 : cur.map(([c]) => c).lastIndexOf(' ')
       const head = at > 0 ? cur.slice(0, at) : cur
       const tail = at > 0 ? cur.slice(at + 1) : []
@@ -530,8 +533,9 @@ const inlineChars = (src: string): [string, number][] => {
 }
 
 // What a line of a card is, apart from its plain text: a quote (`>`, a bar down its left), a heading (`#`, bold and coloured), a
-// list item (`-`, `*`, `+` or `1.`, with a bullet and its text hanging under the first word). A table row is drawn as written
-// (the second stage), and a line that is none of these is a paragraph line with its inline marks.
+// list item (`-`, `*`, `+` or `1.`, with a bullet and its text hanging under the first word). A table row that `cardTable` did not
+// take (inside a quote, or not a table after all) is drawn as written, and a line that is none of these is a paragraph line with
+// its inline marks.
 const cardBlock = (raw: string) => {
   let body = raw
   let quote = false
@@ -556,15 +560,78 @@ const cardBlock = (raw: string) => {
   return plain(inlineChars(body))
 }
 
+// The cells of one row of a table: between the unescaped pipes, the outer ones left out.
+const tableCells = (line: string) => line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim())
+
+// A markdown table (its lines, the first starting with a pipe) as a grid: a rule above, between the rows and below, a vertical line
+// between the columns, the header bold, a cell's text aligned as the `:--`, `:-:` and `--:` of the second line say, and a cell's
+// inline marks read as in a paragraph. A column is as wide as its widest cell; when the table is wider than the card the widest
+// columns are cut down a cell at a time and the text of a cell wraps inside its column. Not a table (no line of dashes under the header, or a different count of columns), or too many columns to leave each four
+// cells, gives undefined: the lines are drawn as written.
+const cardTable = (lines: string[]): Card['lines'] | undefined => {
+  if (lines.length < 2) return undefined
+  const head = tableCells(lines[0]!)
+  const delim = tableCells(lines[1]!)
+  const n = head.length
+  if (delim.length !== n || !delim.every(cell => /^:?-+:?$/.test(cell))) return undefined
+  const budget = CARD_COLS - 3 * n - 1
+  if (budget < 4 * n) return undefined
+  const align = delim.map(cell => (cell.startsWith(':') && cell.endsWith(':') ? 'c' : cell.endsWith(':') ? 'r' : 'l'))
+  const body = [head, ...lines.slice(2).map(tableCells)].map((row, r) =>
+    Array.from({ length: n }, (_, i) => inlineChars(row[i] ?? '').map(([ch, st]) => [ch, r === 0 ? st | ST_BOLD : st] as [string, number])),
+  )
+  const width = (cell: [string, number][]) => cell.reduce((sum, [ch]) => sum + cells(ch), 0)
+  const w = Array.from({ length: n }, (_, i) => Math.max(1, ...body.map(row => width(row[i]!))))
+  for (let sum = w.reduce((a, b) => a + b, 0); sum > budget; sum--) w[w.indexOf(Math.max(...w))]!--
+  const bars = [0]
+  for (const x of w) bars.push(bars[bars.length - 1]! + x + 3)
+
+  const wrapped = body.map(row => row.map((cell, i) => wrapCells(cell, false, 0, 0, w[i]!)))
+  const out: Card['lines'] = []
+  const rule = (kind: 'top' | 'mid' | 'bot') => out.push({ cs: [], code: false, grid: { bars, rule: kind } })
+  rule('top')
+  wrapped.forEach((row, r) => {
+    for (let k = 0; k < Math.max(...row.map(cell => cell.length)); k++) {
+      const cs: CardChar[] = []
+      row.forEach((cell, i) => {
+        const part = cell[k] ?? []
+        const last = part[part.length - 1]
+        const free = w[i]! - (last === undefined ? 0 : last[1] + cells(last[0]))
+        const shift = align[i] === 'r' ? free : align[i] === 'c' ? Math.floor(free / 2) : 0
+        for (const [ch, col, st] of part) {
+          if (ch !== ' ') cs.push((st === 0 ? [ch, bars[i]! + 2 + shift + col, cells(ch)] : [ch, bars[i]! + 2 + shift + col, cells(ch), st]) as CardChar)
+        }
+      })
+      out.push({ cs, code: false, grid: { bars } })
+    }
+    if (r < wrapped.length - 1) rule('mid')
+  })
+  rule('bot')
+
+  return out
+}
+
 // The card's lines. `rendered` reads the markdown (see `cardBlock` and `inlineChars`); not rendered, every character is drawn as
 // written. A fenced block is code in both: its lines are drawn as written on the code band, the fence lines left out.
 const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card => {
   const rows: Card['lines'] = []
   let fenced = false
-  for (const raw of text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')) {
+  const src = text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')
+  for (let i = 0; i < src.length; i++) {
+    const raw = src[i]!
     if (/^\s*(?:```|~~~)/.test(raw)) {
       fenced = !fenced
       continue
+    }
+    if (rendered && !fenced && /^\s*\|/.test(raw)) {
+      let end = i
+      while (end < src.length && /^\s*\|/.test(src[end]!)) end++
+      const table = cardTable(src.slice(i, end))
+      if (table !== undefined) {
+        rows.push(...table)
+        i = end - 1
+        continue
+      }
     }
     const block = fenced || !rendered ? undefined : cardBlock(raw)
     const chars = block?.chars ?? Array.from(raw).map(ch => [ch, 0] as [string, number])
@@ -573,7 +640,7 @@ const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card 
       rows.push({ cs, code: fenced, ...(block?.quote === true ? { quote: true as const } : {}) })
     }
   }
-  while (rows.length > 0 && rows[rows.length - 1]!.cs.length === 0 && !rows[rows.length - 1]!.code) rows.pop()
+  while (rows.length > 0 && rows[rows.length - 1]!.cs.length === 0 && !rows[rows.length - 1]!.code && rows[rows.length - 1]!.grid === undefined) rows.pop()
   const truncated = rows.length > CARD_MAX_ROWS
 
   return { cols: CARD_COLS, side, lines: rows.slice(0, CARD_MAX_ROWS), truncated }
@@ -631,8 +698,15 @@ const CARD_JS = [
   '    fonts[key] = a',
   '    return a',
   '  }',
-  '  const x0 = lx + INNER, y0 = PADY + 8',
+  '  const x0 = lx + INNER, y0 = PADY + 8, GRID = "#5c6370"',
   '  spec.lines.forEach((ln, r) => {',
+  '    // A table line: its vertical lines through the line (a rule line: from its middle up or down, as the rule starts or ends) and,',
+  '    // on a rule, the horizontal one across the middle.',
+  '    if (ln.grid) {',
+  '      const top = y0 + r * LH - 2, mid = top + LH / 2, bs = ln.grid.bars, rl = ln.grid.rule',
+  '      for (const b of bs) fill(GRID, x0 + b * CW + CW / 2 - 0.5, rl === "top" ? mid : top, 1, rl === "top" ? LH / 2 : rl === "bot" ? LH / 2 : LH)',
+  '      if (rl) fill(GRID, x0 + bs[0] * CW + CW / 2 - 0.5, mid - 0.5, (bs[bs.length - 1] - bs[0]) * CW + 1, 1)',
+  '    }',
   '    if (ln.code) fill(spec.codeBg, lx + 6, y0 + r * LH - 2, lineW - 12, LH)',
   '    if (ln.quote) fill(spec.color, x0 + 2, y0 + r * LH - 2, 3, LH)',
   '    for (const cc of ln.cs) if (((cc[3] || 0) & 4) !== 0) fill(spec.codeBg, x0 + cc[1] * CW, y0 + r * LH - 1, cc[2] * CW, LH - 2)',

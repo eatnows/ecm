@@ -1348,8 +1348,8 @@ test('bubble widths: tables, fenced code, tabs, emoji and full-width letters', a
 })
 
 // A card reads the markdown (`rendered`, the default) or draws the text as written (`raw`): bold, italic, inline code, headings,
-// lists, quotes and link text become flags on the characters (the drawing script turns them into fonts and colours); a table, an
-// unclosed mark and a fenced line stay as written; and a text with no marks has the same spec either way.
+// lists, quotes and link text become flags on the characters (the drawing script turns them into fonts and colours); a lone table
+// row (no line of dashes under it), an unclosed mark and a fenced line stay as written (a whole table is the test below); and a text with no marks has the same spec either way.
 test('/ecm copy card rendered|raw: markdown flags on the characters, the option kept, plain text the same either way', async ($, on) => {
   engineRow(on)
   const w = copyWorld(on)
@@ -1403,7 +1403,7 @@ test('/ecm copy card rendered|raw: markdown flags on the characters, the option 
   // A quote: the mark is gone, the text moves two cells in and the line says it is a quote.
   expect(lines[5]!.quote).toBe(true)
   expect(lines[5]!.cs[0]).toEqual(['q', 2, 1])
-  // A table row, snake_case, a lone `*` and an unclosed ** stay as written; a fenced line is code, as written.
+  // A lone table row, snake_case, a lone `*` and an unclosed ** stay as written; a fenced line is code, as written.
   expect(lines[6]!.cs.map(c => c[0]).join('')).toBe('|t|**u**|')
   expect(lines[6]!.cs.every(c => c[3] === undefined)).toBe(true)
   expect(lines[7]!.cs.map(c => c[0]).join('')).toBe('snake_case_nameand2*3*4and**open')
@@ -1758,4 +1758,60 @@ test('markdown formatting of the engine\'s row is the same with bubbles off and 
     await runEcm($, 'bubbles on')
   }
   expect(w.store.bubbles).toBe(true)
+})
+
+// A table is drawn as a grid in `rendered` (rules, vertical lines at the columns, the header bold, the alignment of the dash line,
+// a column cut and its cells wrapped when the table is wider than the card) and as written in `raw`, in a fence and without a
+// line of dashes; its cells read the inline marks.
+test('/ecm copy card rendered: a markdown table is a grid, as written when raw, fenced or not a table', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const files = new Map<string, string>()
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-c\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as never }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('fs.remove', () => ({ value: undefined }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  type Line = { cs: [string, number, number, number?][]; code: boolean; grid?: { bars: number[]; rule?: string } }
+  const linesOf = async (text: string) => {
+    w.rows = [{ role: 'assistant', text, toolUses: [] }]
+    await runEcm($, 'copy card')
+
+    return JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines as Line[]
+  }
+  const text = (l: Line) => l.cs.map(c => c[0]).join('')
+
+  // Rules above, under the header and below; two vertical lines more than columns; each cell two cells in from its line.
+  const t = await linesOf('| Name | 값 |\n|:--|--:|\n| **bold** | 12 |\n| a | 3,400 |')
+  expect(t.map(l => l.grid?.rule ?? 'row')).toEqual(['top', 'row', 'mid', 'row', 'mid', 'row', 'bot'])
+  expect(t[0]!.grid!.bars).toEqual([0, 7, 15]) // widths 4 (Name, bold) and 5 (3,400), three cells of chrome each
+  expect(text(t[1]!)).toBe('Name값')
+  expect(t[1]!.cs.every(c => ((c[3] ?? 0) & 1) === 1)).toBe(true) // header bold
+  expect(t[1]!.cs[0]).toEqual(['N', 2, 1, 1])
+  expect(t[3]!.cs.filter(c => ((c[3] ?? 0) & 1) === 1).map(c => c[0]).join('')).toBe('bold') // inline mark read, the ** gone
+  // Right aligned: `12` ends where the widest cell (3,400) ends; a wide character takes two cells.
+  expect(t[3]!.cs.filter(c => c[0] === '1' || c[0] === '2').map(c => c[1])).toEqual([12, 13])
+  expect(t[1]!.cs.find(c => c[0] === '값')![1]).toBe(12) // right aligned: the header cell is 2 wide in a 5 wide column, from the line at 7 plus two of chrome plus three free
+  expect(t[1]!.cs.find(c => c[0] === '값')![2]).toBe(2)
+  // Centred.
+  const c = await linesOf('| x |\n|:-:|\n| abcd |\n| z |')
+  expect(c[5]!.cs[0]).toEqual(['z', 3, 1]) // a column 4 wide, one cell: (4 - 1) / 2 = 1 cell in, after the line and two cells of chrome
+  // Too wide: the widest column is cut and its text wraps in the column; the grid stays inside the card.
+  const wide = await linesOf(`| a | ${'word '.repeat(30)} |\n|---|---|\n| b | c |`)
+  expect(wide[0]!.grid!.bars[2]).toBe(79) // the last line is in the card's last column (80 columns, 0 to 79)
+  expect(wide.length).toBeGreaterThan(5)
+  expect(Math.max(...wide.flatMap(l => l.cs.map(x => x[1] + x[2])))).toBeLessThanOrEqual(79)
+  // Not a grid: raw, a fence, no line of dashes, a column count that differs, or too many columns for four cells each.
+  const table = '| a | b |\n|---|---|\n| c | d |'
+  expect((await linesOf('```\n' + table + '\n```')).every(l => l.grid === undefined && l.code)).toBe(true)
+  expect((await linesOf('| a | b |\n| c | d |')).every(l => l.grid === undefined)).toBe(true)
+  expect((await linesOf('| a | b |\n|---|\n| c |')).every(l => l.grid === undefined)).toBe(true)
+  expect((await linesOf(`|${' a |'.repeat(21)}\n|${'---|'.repeat(21)}\n|${' b |'.repeat(21)}`)).every(l => l.grid === undefined)).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect((await linesOf(table)).map(text)).toEqual(['|a|b|', '|---|---|', '|c|d|'])
 })
