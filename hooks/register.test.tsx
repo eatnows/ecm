@@ -1334,8 +1334,8 @@ test('bubble widths: tables, fenced code, tabs, emoji and full-width letters', a
   const table = '| 항목 | Item | 설명 | Status |\n|---|---|---|---|\n| 말풍선 | bubble | 한글과 English가 섞인 셀 | ✅ done |\n| 복사 아이콘 | copy icon | hover | in progress |'
   // Columns 11, 9, 24, 11: 13 + 11 + 26 + 13, five borders, two cells of slack = 70; + mark and chrome (6) = 76.
   expect(await spacerOf(table)).toBe(100 - 76)
-  // A table wider than the screen takes the screen.
-  expect(await spacerOf('| ' + 'x'.repeat(200) + ' |\n|---|\n| y |')).toBe(1)
+  // A table wider than the screen is not put in a bubble (see the test after this one).
+  expect(await spacerOf('| ' + 'x'.repeat(200) + ' |\n|---|\n| y |')).toBeUndefined()
 
   // A code line counts with its tab at most eight cells; the fence lines are not drawn.
   expect(await spacerOf('```js\nab\tc\n```')).toBe(100 - (2 + 8 + 1 + 2 + 6)) // "ab", a tab as eight cells, "c", the block's indent: 13 cells + 6
@@ -1345,6 +1345,24 @@ test('bubble widths: tables, fenced code, tabs, emoji and full-width letters', a
   expect(await spacerOf('😀🚀')).toBe(100 - (4 + 6))
   expect(await spacerOf('ＡＢ')).toBe(100 - (4 + 6))
   expect(await spacerOf('✅⭐')).toBe(100 - (4 + 6))
+})
+
+// A table the engine draws wider than the room a bubble leaves it breaks (every line wraps, the borders land on the wrong rows).
+// Such a reply gets no bubble: the engine draws it whole, and the quote line stands in for the bar.
+test('a reply with a table too wide for a bubble is drawn without one; a table that fits, and a fenced one, keep it', async ($, on) => {
+  engineRow(on)
+  copyWorld(on, { bubbles: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const replyOf = (text: string, columns: number) => ({ ...REPLY, viewport: { columns, rows: 40 }, props: { text, isFirstOfReply: true } })
+  const table = (cell: number) => `| ${'가'.repeat(cell)} | b |\n|---|---|\n| x | y |`
+  // Columns of 2 * cell and 1 cells, a blank either side of each, three borders: 2 * cell + 7 wide. A bubble needs eight more:
+  // at 100 columns it fits up to 42 syllables.
+  expect((await bubbleOf($, replyOf(table(42), 100))).color).toBe('#D97757')
+  expect((await bubbleOf($, replyOf(table(43), 100))).color).toBeUndefined()
+  expect((await quoteOf($, replyOf(table(43), 100))).hasLine).toBe(true) // the quote line takes the bar's place
+  expect((await quoteOf($, replyOf(table(42), 100))).hasLine).toBe(false)
+  // A table inside a fenced block is code, not a table.
+  expect((await bubbleOf($, replyOf('```\n' + table(60) + '\n```', 200))).color).toBe('#D97757')
 })
 
 // Pictures you attached to a prompt are read at `prompt.submit` (the engine hands the bytes over only there) and

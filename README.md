@@ -240,6 +240,8 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
   dark themes; on a light theme the code's dark text is hard to read on it, so change `CODE_BG` there.
 - A bubble's width is counted from the text: wide characters and emoji as two cells, a table from its columns, code
   with tabs as eight cells. A case the count misjudges can wrap inside its frame.
+- A reply whose table is too wide for a bubble (wider than the terminal less eight cells) gets no bubble: the engine draws the
+  table with the whole width, and the quote line marks the reply instead. Inside a bubble such a table would wrap and break.
 - Not framed: slash command lines, notifications, other sessions' messages, summaries, and blocks with no text.
 - A bubble adds two rows to a message's height (its top and bottom lines); the copy icons sit on the bottom line and add none.
 - A code block inside a list or a quote has no icon of its own; use `/ecm copy code n`.

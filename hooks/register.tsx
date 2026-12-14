@@ -685,6 +685,39 @@ const textWidth = (text: string) => {
 }
 
 
+// The widest table of a markdown text, as the engine draws it when it has room: the columns' widest cells, each with a blank
+// either side, and a border between and around them (0 for no table; a fenced block's lines are not tables).
+const tableWidth = (text: string) => {
+  let widest = 0
+  let fenced = false
+  let table: number[] = []
+  const end = () => {
+    if (table.length > 0) widest = Math.max(widest, table.reduce((sum, w) => sum + w + 2, 0) + table.length + 1)
+    table = []
+  }
+  for (const line of text.split('\n')) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      end()
+      fenced = !fenced
+    } else if (!fenced && /^\s*\|/.test(line)) {
+      const row = line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim())
+      if (!row.every(cell => /^:?-+:?$/.test(cell))) row.forEach((cell, i) => (table[i] = Math.max(table[i] ?? 0, cells(cell))))
+    } else {
+      end()
+    }
+  }
+  end()
+
+  return widest
+}
+
+// A table is drawn by the engine as a box of lines, to its own width, or when that is more than the row has, to the row's
+// width plus one: a cell too many, which the terminal wraps, so every line of the table breaks in two and the borders land on
+// the wrong rows. A bubble takes six cells from the row (the bar, a blank either side and its far line, and the engine's own
+// two-cell margin), so a table wider than the terminal less eight (the six and two cells of slack) is not drawn in a
+// bubble: the engine draws the reply as it does without one, with the whole width.
+const tableFits = (text: string, columns: number | undefined) => tableWidth(text) + 8 <= (columns ?? 100)
+
 // Is there text a person reads? A block with none (blank, or whitespace) is not a message and gets
 // no bubble, bar, label or icon; the engine's row stays as it is.
 const hasText = (text: string) => text.trim() !== ''
@@ -972,8 +1005,8 @@ const setQuote = async ($: Call, isOn: boolean) => {
 
 // Bubbles are on and the terminal is wide enough to draw one: when not, the quote line and the
 // labels have to stand in, or a narrow terminal would show neither.
-const isBubbled = async ($: Call, columns: number | undefined) =>
-  (await read($, bubbles)) && (columns ?? 100) >= MIN_BUBBLE_COLUMNS
+const isBubbled = async ($: Call, columns: number | undefined, text?: string) =>
+  (await read($, bubbles)) && (columns ?? 100) >= MIN_BUBBLE_COLUMNS && (text === undefined || tableFits(text, columns))
 
 const bubbleLines = async ($: Call) => BUBBLE_STYLES[(await read($, bubbleStyle)) as string] ?? BUBBLE_STYLES.solid!
 
@@ -1351,7 +1384,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const mode = await copyMode($)
-    if (e.props.isSummary === true || mode === 'off' || !hasText(e.props.text) || (await isBubbled($, e.viewport?.columns))) return next(e)
+    if (e.props.isSummary === true || mode === 'off' || !hasText(e.props.text) || (await isBubbled($, e.viewport?.columns, e.props.text))) return next(e)
 
     const ui = $.ui.resolve(e)
     const { Box } = ui
@@ -1411,7 +1444,7 @@ export const register: Register = on => {
   // line here: Claude's bubble has the same bar as its left edge instead. A block with no text
   // (blank, or a summary) is not a reply to mark.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, quote)) || (await isBubbled($, e.viewport?.columns))) return next(e)
+    if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, quote)) || (await isBubbled($, e.viewport?.columns, e.props.text))) return next(e)
 
     const ui = $.ui.resolve(e)
     const { Box } = ui
@@ -1445,7 +1478,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
+    if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns, e.props.text))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
     // The first block of a reply carries the word; the rest are indented alike.
@@ -1496,7 +1529,7 @@ export const register: Register = on => {
     const ui = $.ui.resolve(e)
     const { Box } = ui
     const columns = e.viewport?.columns ?? 100
-    if (columns < MIN_BUBBLE_COLUMNS) return next(e)
+    if (columns < MIN_BUBBLE_COLUMNS || !tableFits(e.props.text, columns)) return next(e)
     // An engine node may not sit under a Box that has a `width`, so the width is
     // set by a spacer beside the bubble: the bubble takes what the spacer leaves.
     const spacer = Math.max(columns - bubbleWidth(e.props.text, columns - 1), 1)
