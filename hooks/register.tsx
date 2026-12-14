@@ -429,10 +429,11 @@ const copyText = async ($: Call, text: string, what: string, surface?: RenderSur
 // The layout is done here, in cells, so the script only draws: each character at its column, a code line on a darker
 // band, the bar on the side the message sits (Claude's left, yours right). The text is shown as written: markdown is
 // not interpreted, except that the fence lines of a code block are left out and its lines get the code background.
-type Card = { cols: number; side: 'left' | 'right'; lines: { cs: [string, number][]; code: boolean }[]; truncated: boolean }
+type Card = { cols: number; side: 'left' | 'right'; lines: { cs: [string, number, number][]; code: boolean }[]; truncated: boolean }
 
 // One line cut to the card's width: at the last space that fits (the space is dropped), else at the edge; a code line is
-// always cut at the edge. Each part keeps (character, column) pairs counted from its own start.
+// always cut at the edge. Each part keeps (character, column) pairs counted from its own start; `cardSpec` then adds the
+// character's width in cells (2 for Hangul and the like), which the drawing script needs to size and centre a wide one.
 const wrapCells = (raw: string, isCode: boolean) => {
   const out: [string, number][][] = []
   let cur: [string, number][] = []
@@ -458,14 +459,14 @@ const wrapCells = (raw: string, isCode: boolean) => {
 }
 
 const cardSpec = (text: string, side: 'left' | 'right'): Card => {
-  const rows: { cs: [string, number][]; code: boolean }[] = []
+  const rows: Card['lines'] = []
   let fenced = false
   for (const raw of text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')) {
     if (/^\s*(?:```|~~~)/.test(raw)) {
       fenced = !fenced
       continue
     }
-    for (const part of wrapCells(raw, fenced)) rows.push({ cs: part.filter(([ch]) => ch !== ' '), code: fenced })
+    for (const part of wrapCells(raw, fenced)) rows.push({ cs: part.filter(([ch]) => ch !== ' ').map(([ch, col]) => [ch, col, cells(ch)] as [string, number, number]), code: fenced })
   }
   while (rows.length > 0 && rows[rows.length - 1]!.cs.length === 0 && !rows[rows.length - 1]!.code) rows.pop()
   const truncated = rows.length > CARD_MAX_ROWS
@@ -498,6 +499,10 @@ const CARD_JS = [
   '  const attrs = $.NSMutableDictionary.dictionary',
   "  attrs.setObjectForKey($.NSFont.fontWithNameSize('Menlo', 13 * S), $.NSFontAttributeName)",
   '  attrs.setObjectForKey($.NSColor.colorWithDeviceRedGreenBlueAlpha(c0[0], c0[1], c0[2], 1), $.NSForegroundColorAttributeName)',
+  '  const WIDE_SIZE = 16, WIDE_DROP = 3.5',
+  '  const wideAttrs = $.NSMutableDictionary.dictionary',
+  "  wideAttrs.setObjectForKey($.NSFont.fontWithNameSize('Apple SD Gothic Neo', WIDE_SIZE * S), $.NSFontAttributeName)",
+  '  wideAttrs.setObjectForKey($.NSColor.colorWithDeviceRedGreenBlueAlpha(c0[0], c0[1], c0[2], 1), $.NSForegroundColorAttributeName)',
   '  const x = PADX, lineW = FW - BAR',
   '  const lx = right ? x : x + BAR, bx = right ? x + FW - BAR : x',
   '  fill(spec.color, bx, PADY, BAR, FH)',
@@ -506,7 +511,13 @@ const CARD_JS = [
   '  const x0 = lx + INNER, y0 = PADY + 8',
   '  spec.lines.forEach((ln, r) => {',
   '    if (ln.code) fill(spec.codeBg, lx + 6, y0 + r * LH - 2, lineW - 12, LH)',
-  '    for (const cc of ln.cs) $(cc[0]).drawAtPointWithAttributes({ x: (x0 + cc[1] * CW) * S, y: (H - (y0 + r * LH) - 14) * S }, attrs)',
+  '    for (const cc of ln.cs) {',
+  '      const wide = cc[2] === 2, a = wide ? wideAttrs : attrs, g = $(cc[0])',
+  '      // A wide character is drawn larger and centred in its two cells; at the Latin size its glyph is narrower than the',
+  '      // slot and Hangul reads as spaced out.',
+  '      const gx = wide ? (2 * CW - g.sizeWithAttributes(a).width / S) / 2 : 0, gy = wide ? WIDE_DROP : 0',
+  '      g.drawAtPointWithAttributes({ x: (x0 + cc[1] * CW + gx) * S, y: (H - (y0 + r * LH) - 14 - gy) * S }, a)',
+  '    }',
   '  })',
   '  rep.representationUsingTypeProperties($.NSPNGFileType, $()).writeToFileAtomically(argv[1], true)',
   '  return W + "x" + H',

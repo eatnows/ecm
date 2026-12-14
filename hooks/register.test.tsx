@@ -1424,6 +1424,9 @@ test('/ecm copy card draws a reply or your message, on macOS, and cleans up', as
   const mine = JSON.parse(files.get('/tmp/ecm-c/spec.json')!)
   expect(mine).toMatchObject({ side: 'right', color: '#8A8A8A' })
   expect(mine.lines[0].cs.map(([c, x]: [string, number]) => `${c}${x}`).join(' ')).toBe('m0 y1 q3 u4 e5 s6 t7 i8 o9 n10 한12 글14')
+  // Each character carries its width in cells too (the script draws a two-cell one larger and centred in its slot).
+  expect(mine.lines[0].cs.map(([c, , w]: [string, number, number]) => `${c}${w}`).join(' ')).toBe('m1 y1 q1 u1 e1 s1 t1 i1 o1 n1 한2 글2')
+  expect(files.get('/tmp/ecm-c/card.js')).toContain('Apple SD Gothic Neo')
 
   // A long message is cut at 200 lines, and the toast says so.
   w.rows = [{ role: 'assistant', text: Array.from({ length: 260 }, (_, i) => `line ${i}`).join('\n'), toolUses: [] }]
