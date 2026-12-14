@@ -232,6 +232,43 @@ it for Herdr only, in `~/.zshrc`:
 
 A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without it the mod shows one toast in Herdr.
 
+## Charts in cards
+
+A fenced block whose info string is `chart` is drawn as a real chart in a card (`/ecm copy card`, the ◫ icon; `rendered` mode, macOS):
+bars, horizontal bars, lines or a pie, with an axis from 0, value labels, a legend and a colour for each series. Numbers only.
+Ask Claude to "write the chart in this format" and copy a card of the reply:
+
+````markdown
+```chart
+type: bar
+title: Sales
+unit: USD
+Q1: 120
+Q2: 90
+Q3: 150
+```
+````
+
+| Line | Meaning |
+| --- | --- |
+| `type: bar` · `hbar` · `line` · `pie` | Required. `bar` columns, `hbar` bars across, `line` points joined, `pie` shares. |
+| `title: …` · `unit: …` | Optional. The title is drawn bold, with the unit after it in brackets. |
+| `series: A, B` | Optional names when each row has several values (up to 4; not for `pie`). Shown as a legend. |
+| `label: value` or `label: v1, v2` | One row per label (`bar` and `line` up to 12, `hbar` up to 20, `pie` up to 8). Values are plain numbers, negative allowed except in a pie. |
+
+```chart
+type: line
+title: Visitors
+series: 2023, 2024
+Q1: 120, 150
+Q2: 90, 160
+Q3: 140, 130
+```
+
+A block that is not a valid chart (an unknown type, a value that is not a number, no rows, too many rows or series, a pie with a
+negative value) is drawn as code, as written. `raw` mode draws every chart block as code too. The chart is drawn by the card's picture
+script, not by the terminal; in a reply on screen the block stays an ordinary code block.
+
 ## Known limits
 
 - The bar's ends and the thin lines: the 75% bar has no half-height block to end on at the middle of a row, where the
@@ -252,7 +289,7 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
   wrapped). Text diagrams are drawn on the grid too: box drawing characters (`┌─┐│├┼`, rounded `╭╮`, double `═║`,
   heavy `┏━┓`; dashed ones are drawn solid), block elements (`█▀▄▌░▒▓` and the quadrants) and the solid triangles `▶◀▲▼` are lines
   and shapes cut to the cell, so boxes, trees and flow charts join without gaps whatever the font; other arrows (`→ ⇒`) and symbols
-  stay font glyphs, and `raw` leaves all of it to the font. Strikethrough, checkboxes, images, horizontal rules, HTML, a table inside a quote and anything else it does not understand
+  stay font glyphs, and `raw` leaves all of it to the font. A `chart` block is drawn as a chart (see Charts in cards); value labels that do not fit are left out. Strikethrough, checkboxes, images, horizontal rules, HTML, a table inside a quote and anything else it does not understand
   stay as written, and a code block loses only its fence lines and gets the code background.
   `raw` draws every character as written. Lines wrap at 80 cells, and a card is cut at 200 lines with a note in the toast.
   The message stays on this machine: it is in a temporary folder while the picture is drawn, and the folder is removed after.

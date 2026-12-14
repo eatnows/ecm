@@ -1858,3 +1858,87 @@ test('/ecm copy card rendered: box drawing, block and triangle characters are fl
   await runEcm($, 'copy card rendered')
   expect((await linesOf('const x = 1 // - | + > < ●○→\n한글 text')).every(l => l.cs.every(c => c[3] === undefined))).toBe(true)
 })
+
+// A ```chart block is drawn by the script as a bar, horizontal bar, line or pie chart (its shapes ride on the first line of the
+// chart, every word and number is a character of the card); a block that is not a valid chart is drawn as code, as written, and
+// raw draws it as code too.
+test('/ecm copy card rendered: a chart block is drawn as a chart; an invalid one, or raw, as code', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const files = new Map<string, string>()
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-c\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as never }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('fs.remove', () => ({ value: undefined }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  type Shape = (string | number | number[][])[]
+  type Line = { cs: [string, number, number, number?][]; code: boolean; chart?: Shape[]; pad?: true }
+  const linesOf = async (text: string) => {
+    w.rows = [{ role: 'assistant', text, toolUses: [] }]
+    await runEcm($, 'copy card')
+
+    return JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines as Line[]
+  }
+  const block = (...body: string[]) => '```chart\n' + body.join('\n') + '\n```'
+  const text = (lines: Line[]) => lines.map(l => l.cs.map(c => c[0]).join('')).join('|')
+  const isChart = (lines: Line[]) => lines.some(l => l.chart !== undefined) && lines.every(l => !l.code)
+
+  // A bar chart: the shapes on the first line, the rest padded; the title with the unit, the labels, the values and an axis from 0.
+  const bar = await linesOf(block('type: bar', 'title: 월별 매출', 'unit: 만원', '1월: 120', '2월: 90', '3월: 150'))
+  expect(isChart(bar)).toBe(true)
+  expect(bar[0]!.chart!.filter(s => s[0] === 'r' && s[5] === 0).length).toBe(3) // one bar a value, the first series' colour
+  expect(bar.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(bar[0]!.pad).toBeUndefined()
+  expect(text(bar)).toContain('월별매출(만원)')
+  expect(bar.some(l => l.cs.map(c => c[0]).join('') === '1월2월3월')).toBe(true) // the labels along the bottom
+  expect(bar.filter(l => l.cs.map(c => c[0]).join('') === '150').length).toBe(2) // the value over its bar and on the axis
+  expect(bar.some(l => l.cs.map(c => c[0]).join('') === '0')).toBe(true) // the axis starts at 0
+  expect(bar[bar.length - 1]).toMatchObject({ cs: [], pad: true }) // a blank line after
+  // The other kinds: a horizontal bar (a bar a row), a line with two series (legend, a polyline each) and a pie (a slice each, percent).
+  const hbar = await linesOf(block('type: hbar', 'Go: 42', 'Rust: 8'))
+  expect(hbar[0]!.chart!.filter(s => s[0] === 'r' && s[5] === 0).length).toBe(2)
+  expect(text(hbar)).toContain('42')
+  const line = await linesOf(block('type: line', 'series: 2023, 2024', 'Q1: 1, 2', 'Q2: 3, 4'))
+  expect(line[0]!.chart!.filter(s => s[0] === 'p').length).toBe(2)
+  expect(line[0]!.chart!.filter(s => s[0] === 'd').length).toBe(4)
+  expect(text(line)).toContain('2023')
+  const pie = await linesOf(block('type: pie', 'a: 1', 'b: 3'))
+  expect(pie[0]!.chart!.filter(s => s[0] === 's').map(s => [s[4], s[5]])).toEqual([[-90, 0], [0, 270]])
+  expect(text(pie)).toContain('(25.0%)')
+  expect(text(pie)).toContain('(75.0%)')
+  // Negative values go below the zero line; the type may be in any case, as may the keys.
+  expect(isChart(await linesOf(block('TYPE: Bar', 'a: -5', 'b: 10')))).toBe(true)
+
+  // Not a chart: drawn as code, as written (the fence lines left out), like any block.
+  const bad = [
+    block('type: bar', 'a: 1', 'b: abc'), // a value that is not a number
+    block('type: scatter', 'a: 1'), // an unknown type
+    block('a: 1', 'b: 2'), // no type
+    block('type: bar'), // no rows
+    block('type: bar', 'just words'), // a line that is neither
+    block('type: pie', 'a: -1', 'b: 2'), // a negative slice
+    block('type: pie', 'series: x, y', 'a: 1, 2'), // a pie has one series
+    block('type: bar', 'a: 1', 'b: 2, 3'), // rows of different lengths
+    block('type: bar', 'series: x, y', 'a: 1'), // names that do not match the values
+    block('type: line', 'series: a, b, c, d, e', 'q: 1, 2, 3, 4, 5'), // too many series
+    block('type: bar', ...Array.from({ length: 13 }, (_, i) => `r${i}: ${i}`)), // too many rows
+    block('type: pie', 'a: 0', 'b: 0'), // nothing to share
+  ]
+  for (const one of bad) {
+    const lines = await linesOf(one)
+    expect(lines.some(l => l.chart !== undefined)).toBe(false)
+    expect(lines.every(l => l.code)).toBe(true)
+  }
+  expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['type:bar', 'a:1', 'b:abc'])
+  // Raw draws it as code; a card with no chart block is the same as ever; the script knows how to draw a chart.
+  await runEcm($, 'copy card raw')
+  expect((await linesOf(block('type: bar', 'a: 1'))).every(l => l.chart === undefined && l.code)).toBe(true)
+  await runEcm($, 'copy card rendered')
+  expect(files.get('/tmp/ecm-c/card.js')).toContain('const chart = (shapes, r)')
+  expect((await linesOf('```js\nconst chart = 1\n```\n```chartx\ntype: bar\n```')).every(l => l.chart === undefined && l.code)).toBe(true)
+})

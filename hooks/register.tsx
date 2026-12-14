@@ -440,7 +440,7 @@ type CardChar = [string, number, number] | [string, number, number, number]
 // A line of a table drawn as a grid carries `grid`: the columns of its vertical lines and, for a line that is only a rule, which
 // (the top, between rows, the bottom).
 type CardGrid = { bars: number[]; rule?: 'top' | 'mid' | 'bot' }
-type Card = { cols: number; side: 'left' | 'right'; lines: { cs: CardChar[]; code: boolean; quote?: true; grid?: CardGrid }[]; truncated: boolean }
+type Card = { cols: number; side: 'left' | 'right'; lines: { cs: CardChar[]; code: boolean; quote?: true; grid?: CardGrid; chart?: Shape[]; pad?: true }[]; truncated: boolean }
 
 // What a character of a card is besides plain: the drawing script (CARD_JS) turns each flag into a font, a colour or a mark.
 const ST_BOLD = 1
@@ -624,6 +624,247 @@ const cardTable = (lines: string[]): Card['lines'] | undefined => {
   return out
 }
 
+// A chart block: a fenced block whose info string is `chart`, drawn as a bar, horizontal bar, line or pie chart.
+//
+//   ```chart
+//   type: bar            bar, hbar, line or pie (required)
+//   title: Sales         optional
+//   unit: USD            optional, shown after the title
+//   series: 2023, 2024   optional names when a row has several values (not for pie)
+//   Q1: 120, 150         one row per label: `label: value` or `label: value, value`
+//   Q2: 90, 110
+//   ```
+//
+// Anything else (an unknown type, a value that is not a number, no rows, too many rows or series, a pie with a negative value or
+// more than one series) is not a chart: the block is drawn as code, as written. The shapes are drawn by the script (CHART_JS);
+// every word and number is a character of the card (so the Hangul is two cells wide as everywhere), and a chart takes a block of
+// lines of the card, a blank one before and after: the first line carries the shapes in `chart`, the others are marked `pad`.
+type Chart = { kind: 'bar' | 'hbar' | 'line' | 'pie'; title: string; unit: string; names: string[]; labels: string[]; raw: string[][] }
+// A shape in cells (column, line from the top of the chart; a radius in points): ['r', x, y, w, h, colour], ['l', x1, y1, x2, y2, colour,
+// width], ['p', points, colour, width], ['f', points, colour], ['d', x, y, radius, colour], ['s', x, y, radius, from, to, colour]. A
+// colour is an index of the script's palette: 0 to 7 the series, 8 a grid line, 9 the axis, 10 the card's background.
+type Shape = (string | number | number[][])[]
+const CHART_MAX = { bar: 12, line: 12, hbar: 20, pie: 8 }
+
+const parseChart = (body: string[]): Chart | undefined => {
+  let kind = ''
+  let title = ''
+  let unit = ''
+  let names: string[] = []
+  const labels: string[] = []
+  const raw: string[][] = []
+  for (const line of body.map(l => l.trim())) {
+    if (line === '') continue
+    const key = /^(type|title|unit|series)\s*:\s*(.*)$/i.exec(line)
+    if (key !== null) {
+      const k = key[1]!.toLowerCase()
+      if (k === 'type') kind = key[2]!.trim().toLowerCase()
+      else if (k === 'title') title = key[2]!.trim()
+      else if (k === 'unit') unit = key[2]!.trim()
+      else names = key[2]!.split(',').map(name => name.trim())
+      continue
+    }
+    const at = line.lastIndexOf(':')
+    if (at < 1) return undefined
+    const tokens = line.slice(at + 1).split(',').map(token => token.trim())
+    if (!tokens.every(token => /^-?\d{1,12}(?:\.\d{1,6})?$/.test(token))) return undefined
+    labels.push(line.slice(0, at).trim())
+    raw.push(tokens)
+  }
+  if (kind !== 'bar' && kind !== 'hbar' && kind !== 'line' && kind !== 'pie') return undefined
+  const n = raw[0]?.length ?? 0
+  if (labels.length === 0 || labels.length > CHART_MAX[kind] || n > 4 || raw.some(row => row.length !== n)) return undefined
+  if (names.length === 0) names = n === 1 ? [''] : raw[0]!.map((_, i) => String(i + 1))
+  if (names.length !== n) return undefined
+  if (kind === 'pie' && (n !== 1 || raw.some(row => Number(row[0]) < 0) || raw.every(row => Number(row[0]) === 0))) return undefined
+
+  return { kind, title, unit, names, labels, raw }
+}
+
+// The axis for a range: 0 is always in it, the step is 1, 2, 2.5, 5 or 10 times a power of ten, about four steps.
+const niceScale = (lo: number, hi: number) => {
+  const min = Math.min(0, lo)
+  const max = Math.max(0, hi) === min ? min + 1 : Math.max(0, hi)
+  const raw = (max - min) / 4
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const f = raw / mag
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag
+  const lowest = Math.floor(min / step + 1e-9) * step
+  const highest = Math.max(Math.ceil(max / step - 1e-9) * step, lowest + step)
+
+  return { min: lowest, max: highest, step, n: Math.round((highest - lowest) / step) }
+}
+const tidy = (v: number) => String(+v.toFixed(6))
+
+// Cut to `room` cells, with an ellipsis when something is left out.
+const clip = (text: string, room: number) => {
+  if (cells(text) <= room) return text
+  let out = ''
+  for (const ch of Array.from(text)) {
+    if (cells(out + ch) > room - 1) break
+    out += ch
+  }
+
+  return out + '…'
+}
+
+// The lines of the card for a chart (see `Chart`), or undefined when it does not fit the card.
+const cardChart = (body: string[]): Card['lines'] | undefined => {
+  const chart = parseChart(body)
+  if (chart === undefined) return undefined
+  const { kind, names, labels, raw } = chart
+  const vals = raw.map(row => row.map(Number))
+  const ns = names.length
+  const all = vals.flat()
+  const out: CardChar[][] = []
+  const shapes: Shape[] = []
+  const put = (row: number, col: number, text: string, st = 0) => {
+    while (out.length <= row) out.push([])
+    let at = col
+    for (const ch of Array.from(text)) {
+      const w = cells(ch)
+      if (w === 0) continue
+      if (ch !== ' ') out[row]!.push((st === 0 ? [ch, at, w] : [ch, at, w, st]) as CardChar)
+      at += w
+    }
+  }
+  const fit = (rows: number) => {
+    while (out.length < rows) out.push([])
+  }
+  const center = (row: number, middle: number, text: string, st = 0) => put(row, Math.max(0, Math.round(middle - cells(text) / 2)), text, st)
+  // A value written over the lines of the chart: on a patch of the card's colour, so that a gridline does not strike it out.
+  const tag = (row: number, col: number, text: string) => {
+    shapes.push(['r', col - 0.15, row + 0.18, cells(text) + 0.3, 0.64, 10])
+    put(row, col, text)
+  }
+  const tagAt = (row: number, middle: number, text: string) => tag(row, Math.max(0, Math.round(middle - cells(text) / 2)), text)
+
+  // The title (with the unit) and, for several series, the legend.
+  let top = 1
+  const heading = chart.title + (chart.unit === '' ? '' : (chart.title === '' ? '' : ' ') + `(${chart.unit})`)
+  if (heading !== '') put(top++, 0, clip(heading, CARD_COLS), ST_BOLD)
+  if (ns > 1 && kind !== 'pie') {
+    let col = 0
+    for (let s = 0; s < ns; s++) {
+      const name = clip(names[s]!, 24)
+      if (col > 0 && col + 2 + cells(name) > CARD_COLS) {
+        col = 0
+        top++
+      }
+      shapes.push(['r', col + 0.1, top + 0.22, 0.8, 0.56, s])
+      put(top, col + 2, name)
+      col += 2 + cells(name) + 2
+    }
+    top++
+  }
+
+  if (kind === 'pie') {
+    const total = vals.reduce((sum, row) => sum + row[0]!, 0)
+    const cx = 11.5
+    const cy = top + 5.5
+    const radius = 5.2 * 19
+    let from = -90
+    vals.forEach((row, i) => {
+      const to = from + (row[0]! / total) * 360
+      if (row[0]! > 0) shapes.push(['s', cx, cy, radius, from, to, i % 8])
+      from = to
+    })
+    const room = Math.min(24, Math.max(...labels.map(label => cells(label))))
+    const widest = Math.max(...raw.map(row => row[0]!.length))
+    const first = top + Math.max(0, Math.floor((11 - labels.length) / 2))
+    labels.forEach((label, i) => {
+      const row = first + i
+      shapes.push(['r', 25.1, row + 0.22, 0.8, 0.56, i % 8])
+      put(row, 27, clip(label, room))
+      put(row, 27 + room + 2 + widest - raw[i]![0]!.length, raw[i]![0]!)
+      put(row, 27 + room + 3 + widest, `(${((vals[i]![0]! / total) * 100).toFixed(1)}%)`)
+    })
+    fit(top + 11)
+  } else if (kind === 'hbar') {
+    const scale = niceScale(Math.min(...all), Math.max(...all))
+    const lw = Math.min(16, Math.max(...labels.map(label => cells(label))))
+    const vw = Math.max(...raw.flat().map(token => token.length))
+    const left = lw + 2
+    const width = CARD_COLS - 1 - vw - 1 - left
+    const x = (v: number) => left + ((v - scale.min) / (scale.max - scale.min)) * width
+    const block = ns > 1 ? ns + 1 : 1
+    const bottom = top + block * labels.length - (ns > 1 ? 1 : 0)
+    for (let t = 0; t <= scale.n; t++) {
+      const v = scale.min + t * scale.step
+      shapes.push(['l', x(v), top, x(v), bottom, v === 0 ? 9 : 8, 1])
+      center(bottom, x(v), tidy(v))
+    }
+    labels.forEach((label, i) => {
+      const first = top + i * block
+      put(first, 0, clip(label, lw))
+      vals[i]!.forEach((v, s) => {
+        const row = first + s
+        shapes.push(['r', Math.min(x(0), x(v)), row + 0.15, Math.abs(x(v) - x(0)), 0.7, s])
+        tag(row, v >= 0 ? Math.ceil(x(v)) + 1 : Math.ceil(x(0)) + 1, raw[i]![s]!)
+      })
+    })
+    fit(bottom + 1)
+  } else {
+    // bar and line: the values up the left, a line across at each, the labels along the bottom.
+    const scale = niceScale(Math.min(...all), Math.max(...all))
+    const rowsPer = Math.max(1, Math.floor(12 / scale.n))
+    const plot = scale.n * rowsPer
+    const ticks = Array.from({ length: scale.n + 1 }, (_, t) => scale.max - t * scale.step)
+    const tw = Math.max(...ticks.map(v => cells(tidy(v))))
+    if (tw > 14) return undefined
+    const left = tw + 1
+    const slot = (CARD_COLS - 1 - left) / labels.length
+    const y = (v: number) => top + 0.5 + ((scale.max - v) / (scale.max - scale.min)) * plot
+    top++ // a blank line above the highest value
+    ticks.forEach((v, t) => {
+      const row = top + t * rowsPer
+      put(row, tw - cells(tidy(v)), tidy(v))
+      shapes.push(['l', left - 0.2, row + 0.5, CARD_COLS - 1, row + 0.5, 8, 1])
+    })
+    shapes.push(['l', left - 0.2, top + 0.5, left - 0.2, top + plot + 0.5, 9, 1])
+    const negative = all.some(v => v < 0)
+    const labelRow = top + plot + 1 + (negative ? 1 : 0)
+    labels.forEach((label, i) => center(labelRow, left + (i + 0.5) * slot, clip(label, Math.max(2, Math.floor(slot) - 1))))
+    const mid = (i: number) => left + (i + 0.5) * slot
+    const above = (v: number) => Math.floor(y(v) - 0.8)
+    const below = (v: number) => Math.ceil(y(v) - 0.2)
+    if (kind === 'bar') {
+      const group = Math.min(slot * 0.78, ns === 1 ? 8 : 12)
+      const bw = group / ns
+      vals.forEach((row, i) => {
+        row.forEach((v, s) => {
+          const bx = mid(i) - group / 2 + s * bw
+          shapes.push(['r', bx + (ns > 1 ? 0.08 : 0), Math.min(y(v), y(0)), bw - (ns > 1 ? 0.16 : 0), Math.abs(y(v) - y(0)), s])
+          const text = raw[i]![s]!
+          if (cells(text) <= (ns === 1 ? slot - 0.5 : bw)) tagAt(v >= 0 ? above(v) : below(v), bx + bw / 2, text)
+        })
+      })
+    } else {
+      for (let s = 0; s < ns; s++) {
+        const pts = vals.map((row, i) => [mid(i), y(row[s]!)])
+        shapes.push(['p', pts, s, 1.5])
+        for (const [px, py] of pts) shapes.push(['d', px!, py!, 3, s])
+      }
+      vals.forEach((row, i) => {
+        // The highest of the values at a place is written above its point and the lowest below, the others not at all.
+        const hi = Math.max(...row)
+        const lo = Math.min(...row)
+        row.forEach((v, s) => {
+          const text = raw[i]![s]!
+          if (cells(text) > slot - 0.5) return
+          if (v === hi && row.indexOf(v) === s) tagAt(above(v), mid(i), text)
+          else if (v === lo && row.lastIndexOf(v) === s && ns > 1) tagAt(below(v), mid(i), text)
+        })
+      })
+    }
+    shapes.push(['l', left - 0.2, y(0), CARD_COLS - 1, y(0), 9, 1.5])
+    fit(labelRow + 1)
+  }
+  out.push([])
+
+  return out.map((cs, r) => ({ cs, code: false, ...(r === 0 ? { chart: shapes } : { pad: true as const }) }))
+}
+
 // The card's lines. `rendered` reads the markdown (see `cardBlock` and `inlineChars`); not rendered, every character is drawn as
 // written. A fenced block is code in both: its lines are drawn as written on the code band, the fence lines left out.
 const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card => {
@@ -632,6 +873,16 @@ const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card 
   const src = text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')
   for (let i = 0; i < src.length; i++) {
     const raw = src[i]!
+    if (rendered && !fenced && /^\s*(?:```|~~~)\s*chart\s*$/i.test(raw)) {
+      let end = i + 1
+      while (end < src.length && !/^\s*(?:```|~~~)/.test(src[end]!)) end++
+      const chart = cardChart(src.slice(i + 1, end))
+      if (chart !== undefined) {
+        rows.push(...chart)
+        i = end
+        continue
+      }
+    }
     if (/^\s*(?:```|~~~)/.test(raw)) {
       fenced = !fenced
       continue
@@ -659,7 +910,7 @@ const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card 
       rows.push({ cs, code: fenced, ...(block?.quote === true ? { quote: true as const } : {}) })
     }
   }
-  while (rows.length > 0 && rows[rows.length - 1]!.cs.length === 0 && !rows[rows.length - 1]!.code && rows[rows.length - 1]!.grid === undefined) rows.pop()
+  while (rows.length > 0 && rows[rows.length - 1]!.cs.length === 0 && !rows[rows.length - 1]!.code && rows[rows.length - 1]!.grid === undefined && rows[rows.length - 1]!.pad === undefined) rows.pop()
   const truncated = rows.length > CARD_MAX_ROWS
 
   return { cols: CARD_COLS, side, lines: rows.slice(0, CARD_MAX_ROWS), truncated }
@@ -762,6 +1013,45 @@ const BOX_JS = `
   }
 `
 
+// The drawing script's part for a chart (see `cardChart`): `chart(shapes, row)` draws the shapes of the chart whose first line is
+// `row`. Shapes are in cells from the chart's top left; a polyline has round joins, a pie slice is a polygon with a thin line of the
+// card's colour around it.
+const CHART_JS = `
+  const PAL = ['#4E9BF0', '#F0A04E', '#5CC48A', '#E0607E', '#B48AF0', '#E5C07B', '#4EC9D4', '#9AA5B1', '#3a3f48', '#7d8590', spec.bg]
+  const chart = (shapes, r) => {
+    const px = x => x0 + x * CW, py = y => y0 + r * LH - 2 + y * LH
+    const snap = v => Math.round(v * S) / S
+    const pt = q => [px(q[0]), py(q[1])]
+    $.CGContextSetLineJoin(cg, 1)
+    $.CGContextSetLineCap(cg, 1)
+    for (const sh of shapes) {
+      const k = sh[0]
+      if (k === 'r') fill(PAL[sh[5]], px(sh[1]), py(sh[2]), sh[3] * CW, sh[4] * LH)
+      else if (k === 'l') {
+        let x1 = px(sh[1]), y1 = py(sh[2]), x2 = px(sh[3]), y2 = py(sh[4])
+        if (x1 === x2) { x1 = snap(x1); x2 = x1 } else if (y1 === y2) { y1 = snap(y1); y2 = y1 }
+        path(PAL[sh[5]], sh[6], [[x1, y1], [x2, y2]])
+      } else if (k === 'p') path(PAL[sh[2]], sh[3], sh[1].map(pt))
+      else if (k === 'f') triangle(PAL[sh[2]], sh[1].map(pt))
+      else if (k === 'd') {
+        const c = pt([sh[1], sh[2]])
+        triangle(PAL[sh[4]], Array.from({ length: 16 }, (_, i) => [c[0] + sh[3] * Math.cos(i * Math.PI / 8), c[1] + sh[3] * Math.sin(i * Math.PI / 8)]))
+      } else if (k === 's') {
+        const c = pt([sh[1], sh[2]]), n = Math.max(2, Math.ceil((sh[5] - sh[4]) / 3))
+        const pts = [c]
+        for (let i = 0; i <= n; i++) {
+          const a = (sh[4] + (sh[5] - sh[4]) * i / n) * Math.PI / 180
+          pts.push([c[0] + sh[3] * Math.cos(a), c[1] + sh[3] * Math.sin(a)])
+        }
+        triangle(PAL[sh[6]], pts)
+        if (sh[5] - sh[4] < 359.9) path(PAL[10], 1.5, pts.concat([pts[0]]))
+      }
+    }
+    $.CGContextSetLineJoin(cg, 0)
+    $.CGContextSetLineCap(cg, 0)
+  }
+`
+
 // The drawing script. Pixel size is twice the point size; the whole picture stays under 8000 pixels high.
 const CARD_JS = [
   "ObjC.import('Cocoa'); ObjC.import('CoreGraphics')",
@@ -816,7 +1106,9 @@ const CARD_JS = [
   '  }',
   '  const x0 = lx + INNER, y0 = PADY + 8, GRID = "#5c6370"',
   BOX_JS,
+  CHART_JS,
   '  spec.lines.forEach((ln, r) => {',
+  '    if (ln.chart) chart(ln.chart, r)',
   '    // A table line: its vertical lines through the line (a rule line: from its middle up or down, as the rule starts or ends) and,',
   '    // on a rule, the horizontal one across the middle.',
   '    if (ln.grid) {',
