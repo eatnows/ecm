@@ -1815,3 +1815,46 @@ test('/ecm copy card rendered: a markdown table is a grid, as written when raw, 
   await runEcm($, 'copy card raw')
   expect((await linesOf(table)).map(text)).toEqual(['|a|b|', '|---|---|', '|c|d|'])
 })
+
+// Box drawing characters, block elements and the solid triangles are drawn by the script as lines and shapes (so they join at the
+// cell's edges whatever the font): in a `rendered` card they carry the ST_BOX flag (32) and the script has the arms table; raw and
+// every other character stay as they were.
+test('/ecm copy card rendered: box drawing, block and triangle characters are flagged for the script to draw; raw and text are not', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const files = new Map<string, string>()
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-c\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as never }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('fs.remove', () => ({ value: undefined }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  type Line = { cs: [string, number, number, number?][]; code: boolean }
+  const linesOf = async (text: string) => {
+    w.rows = [{ role: 'assistant', text, toolUses: [] }]
+    await runEcm($, 'copy card')
+
+    return JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines as Line[]
+  }
+  const diagram = '```\n┌─┐ 한글\n│a│▶▼ █▀ ╭╮\n├─┤ ●○→ x=1\n```'
+  const rows = await linesOf(diagram)
+  // Drawn: the lines, blocks and triangles (also inside a fence); not: letters, Hangul, ●○, →.
+  expect(rows[0]!.cs.map(c => `${c[0]}${c[3] ?? ''}`).join(' ')).toBe('┌32 ─32 ┐32 한 글')
+  expect(rows[0]!.cs.find(c => c[0] === '한')).toEqual(['한', 4, 2])
+  expect(rows[1]!.cs.filter(c => c[3] === 32).map(c => c[0]).join('')).toBe('││▶▼█▀╭╮')
+  expect(rows[2]!.cs.filter(c => c[3] !== undefined).map(c => c[0]).join('')).toBe('├─┤')
+  expect(rows.every(l => l.code)).toBe(true)
+  // The script draws them from a table of arms: ├ has right, up and down, ╔ double right and down, ╭ light right and down.
+  const arms = /const ARMS = "([0-9]{512})"/.exec(files.get('/tmp/ecm-c/card.js')!)![1]!
+  const armsOf = (ch: string) => arms.substr((ch.codePointAt(0)! - 0x2500) * 4, 4)
+  expect([armsOf('├'), armsOf('╔'), armsOf('╭'), armsOf('─'), armsOf('┃'), armsOf('╧')]).toEqual(['0111', '0303', '0101', '1100', '0022', '3310'])
+  // Raw: nothing is flagged; a text without such characters has the same spec either way.
+  await runEcm($, 'copy card raw')
+  expect((await linesOf(diagram)).every(l => l.cs.every(c => c[3] === undefined))).toBe(true)
+  await runEcm($, 'copy card rendered')
+  expect((await linesOf('const x = 1 // - | + > < ●○→\n한글 text')).every(l => l.cs.every(c => c[3] === undefined))).toBe(true)
+})

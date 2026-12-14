@@ -249,7 +249,10 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
 - A message card is drawn on macOS only (`osascript -l JavaScript` with AppKit, nothing to install), from the message's text, so it is
   not the screen. `rendered` (the default) reads bold, italic, inline code, headings, lists, quotes and link text, and draws a table as a grid
   (rules, a bold header, the alignment of its dash line; a table wider than the card has its widest columns cut and their cells
-  wrapped). Strikethrough, checkboxes, images, horizontal rules, HTML, a table inside a quote and anything else it does not understand
+  wrapped). Text diagrams are drawn on the grid too: box drawing characters (`┌─┐│├┼`, rounded `╭╮`, double `═║`,
+  heavy `┏━┓`; dashed ones are drawn solid), block elements (`█▀▄▌░▒▓` and the quadrants) and the solid triangles `▶◀▲▼` are lines
+  and shapes cut to the cell, so boxes, trees and flow charts join without gaps whatever the font; other arrows (`→ ⇒`) and symbols
+  stay font glyphs, and `raw` leaves all of it to the font. Strikethrough, checkboxes, images, horizontal rules, HTML, a table inside a quote and anything else it does not understand
   stay as written, and a code block loses only its fence lines and gets the code background.
   `raw` draws every character as written. Lines wrap at 80 cells, and a card is cut at 200 lines with a note in the toast.
   The message stays on this machine: it is in a temporary folder while the picture is drawn, and the folder is removed after.

@@ -448,6 +448,19 @@ const ST_ITALIC = 2
 const ST_CODE = 4
 const ST_LINK = 8
 const ST_HEAD = 16
+const ST_BOX = 32 // a line, block or triangle that the drawing script draws itself (see `isDrawn`)
+
+// The arms of each box drawing character U+2500 to U+257F, four digits each in the order left, right, up, down: 0 none, 1 light,
+// 2 heavy, 3 double (from the characters' Unicode names; a dashed line is drawn as a solid one, a diagonal has none).
+const BOX_ARMS = '11002200001100221100220000110022110022000011002201010201010202021001200110022002011002100120022010102010102020200111021101210112012202210212022210112011102110121022202120122022110121011201220111022102120222021110211012102210112021201220222011112111121122111121111211222121122121121212222122122122122222221100220000110022330000330301010303033001100330030310013003303010103030300311013303333011103330333301110333033310113033303311113333330101100110100110000000000000100000100100000120000020020000021200001221000021'
+
+// The characters the drawing script draws as lines and shapes rather than as glyphs, so that they meet at the cell's edges whatever
+// the font: box drawing, the block elements (U+2580 to U+259F) and the solid triangles. In a card of `rendered` only.
+const isDrawn = (ch: string) => {
+  const c = ch.codePointAt(0)!
+
+  return (c >= 0x2500 && c < 0x25a0) || c === 0x25b2 || c === 0x25b6 || c === 0x25ba || c === 0x25bc || c === 0x25c0 || c === 0x25c4
+}
 
 // One line cut to the card's width: at the last space that fits (the space is dropped), else at the edge; a code line is
 // always cut at the edge. The line starts at column `first` and each further part at `hang` (a list item's text hangs under
@@ -636,7 +649,13 @@ const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card 
     const block = fenced || !rendered ? undefined : cardBlock(raw)
     const chars = block?.chars ?? Array.from(raw).map(ch => [ch, 0] as [string, number])
     for (const part of wrapCells(chars, fenced, block?.first ?? 0, block?.hang ?? 0)) {
-      const cs = part.filter(([ch]) => ch !== ' ').map(([ch, col, st]) => (st === 0 ? [ch, col, cells(ch)] : [ch, col, cells(ch), st]) as CardChar)
+      const cs = part
+        .filter(([ch]) => ch !== ' ')
+        .map(([ch, col, st0]) => {
+          const st = rendered && isDrawn(ch) ? st0 | ST_BOX : st0
+
+          return (st === 0 ? [ch, col, cells(ch)] : [ch, col, cells(ch), st]) as CardChar
+        })
       rows.push({ cs, code: fenced, ...(block?.quote === true ? { quote: true as const } : {}) })
     }
   }
@@ -645,6 +664,103 @@ const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card 
 
   return { cols: CARD_COLS, side, lines: rows.slice(0, CARD_MAX_ROWS), truncated }
 }
+
+// The drawing script's part for ST_BOX characters: `box(code, column, row, colour, back)` draws one and says whether it did.
+// Lines are rectangles on whole pixels, from the cell's edge to its centre, so neighbours join without a seam: light is one point
+// wide, heavy two, double two strips a point wide with a two point gap. Each arm of a character stops where the others need it to
+// (a corner is filled, a double line leaves its gap open where another one joins). Rounded corners and diagonals are strokes, a
+// block element is a part of the cell (a shade is the colour mixed into the background), and a triangle is centred in its cell.
+const BOX_JS = `
+  const ARMS = ${JSON.stringify(BOX_ARMS)}
+  const ext = w => (w === 3 ? 2 : w === 2 ? 1 : w === 1 ? 0.5 : 0)
+  const mix = (a, b, f) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * f + parseInt(b.slice(i, i + 2), 16) * (1 - f)).toString(16).padStart(2, '0')).join('')
+  const path = (hex, width, pts, arc) => {
+    const c = rgb(hex)
+    $.CGContextSetRGBStrokeColor(cg, c[0], c[1], c[2], 1)
+    $.CGContextSetLineWidth(cg, width * S)
+    $.CGContextBeginPath(cg)
+    $.CGContextMoveToPoint(cg, pts[0][0] * S, (H - pts[0][1]) * S)
+    if (arc) $.CGContextAddArcToPoint(cg, pts[1][0] * S, (H - pts[1][1]) * S, pts[2][0] * S, (H - pts[2][1]) * S, 4 * S)
+    else for (const q of pts.slice(1, -1)) $.CGContextAddLineToPoint(cg, q[0] * S, (H - q[1]) * S)
+    $.CGContextAddLineToPoint(cg, pts[pts.length - 1][0] * S, (H - pts[pts.length - 1][1]) * S)
+    $.CGContextStrokePath(cg)
+  }
+  const triangle = (hex, pts) => {
+    const c = rgb(hex)
+    $.CGContextSetRGBFillColor(cg, c[0], c[1], c[2], 1)
+    $.CGContextBeginPath(cg)
+    pts.forEach((q, i) => {
+      if (i === 0) $.CGContextMoveToPoint(cg, q[0] * S, (H - q[1]) * S)
+      else $.CGContextAddLineToPoint(cg, q[0] * S, (H - q[1]) * S)
+    })
+    $.CGContextFillPath(cg)
+  }
+  const box = (code, col, r, color, back) => {
+    const X = x0 + col * CW, Y = y0 + r * LH - 2
+    const L = Math.floor(X * S) / S, R = Math.ceil((X + CW) * S) / S, T = Y, B = Y + LH
+    const cx = Math.round((X + CW / 2) * S) / S, cy = Y + LH / 2
+    if (code >= 0x2580 && code < 0x25a0) {
+      const part = (fx, fy, fw, fh, hex) => fill(hex || color, L + (R - L) * fx, T + LH * fy, (R - L) * fw, LH * fh)
+      if (code === 0x2580) part(0, 0, 1, 0.5)
+      else if (code < 0x2588) part(0, 1 - (code - 0x2580) / 8, 1, (code - 0x2580) / 8)
+      else if (code === 0x2588) part(0, 0, 1, 1)
+      else if (code < 0x2590) part(0, 0, (0x2590 - code) / 8, 1)
+      else if (code === 0x2590) part(0.5, 0, 0.5, 1)
+      else if (code < 0x2594) part(0, 0, 1, 1, mix(color, back, (code - 0x2590) / 4))
+      else if (code === 0x2594) part(0, 0, 1, 1 / 8)
+      else if (code === 0x2595) part(7 / 8, 0, 1 / 8, 1)
+      else {
+        const q = [0x4, 0x8, 0x1, 0xd, 0x9, 0x7, 0xb, 0x2, 0x6, 0xe][code - 0x2596]
+        if (q & 1) part(0, 0, 0.5, 0.5)
+        if (q & 2) part(0.5, 0, 0.5, 0.5)
+        if (q & 4) part(0, 0.5, 0.5, 0.5)
+        if (q & 8) part(0.5, 0.5, 0.5, 0.5)
+      }
+      return true
+    }
+    if (code >= 0x25b2) {
+      const hw = (R - L) / 2 - 0.5
+      if (code === 0x25b6 || code === 0x25ba) triangle(color, [[cx - hw, cy - 4.5], [cx - hw, cy + 4.5], [cx + hw, cy]])
+      else if (code === 0x25c0 || code === 0x25c4) triangle(color, [[cx + hw, cy - 4.5], [cx + hw, cy + 4.5], [cx - hw, cy]])
+      else if (code === 0x25b2) triangle(color, [[cx, cy - 4.5], [cx - hw, cy + 4.5], [cx + hw, cy + 4.5]])
+      else triangle(color, [[cx, cy + 4.5], [cx - hw, cy - 4.5], [cx + hw, cy - 4.5]])
+      return true
+    }
+    if (code >= 0x2571) {
+      if (code !== 0x2572) path(color, 1, [[L, B], [R, T]])
+      if (code !== 0x2571) path(color, 1, [[L, T], [R, B]])
+      return true
+    }
+    const a = ARMS.substr((code - 0x2500) * 4, 4).split('').map(Number)
+    if (code >= 0x256d && code <= 0x2570) {
+      path(color, 1, [[cx, a[3] ? B : T], [cx, cy], [a[1] ? R : L, cy]], true)
+      return true
+    }
+    const C = [cx, cy], E = [[L, R], [T, B]], arms = [[a[0], a[1]], [a[2], a[3]]]
+    const rc = (ax, a1, a2, p1, p2) => (ax === 0 ? fill(color, a1, p1, a2 - a1, p2 - p1) : fill(color, p1, a1, p2 - p1, a2 - a1))
+    for (let ax = 0; ax < 2; ax++) {
+      for (let k = 0; k < 2; k++) {
+        const w = arms[ax][k]
+        if (!w) continue
+        const sgn = k === 0 ? -1 : 1, per = arms[1 - ax], opp = arms[ax][1 - k]
+        const edge = E[ax][k], c = C[ax], pc = C[1 - ax]
+        const pmax = Math.max(per[0], per[1]), pdbl = per[0] === 3 || per[1] === 3
+        if (w === 3) {
+          for (let s = 0; s < 2; s++) {
+            const own = per[s], oth = per[1 - s]
+            const inner = own === 3 ? c + sgn : oth === 3 ? c - sgn * 2 : c - sgn * ext(pmax)
+            const p = pc + (s === 0 ? -2 : 1)
+            rc(ax, Math.min(edge, inner), Math.max(edge, inner), p, p + 1)
+          }
+        } else {
+          const inner = pdbl ? (opp ? c : c + sgn) : c - sgn * ext(pmax)
+          rc(ax, Math.min(edge, inner), Math.max(edge, inner), pc - w / 2, pc + w / 2)
+        }
+      }
+    }
+    return true
+  }
+`
 
 // The drawing script. Pixel size is twice the point size; the whole picture stays under 8000 pixels high.
 const CARD_JS = [
@@ -699,6 +815,7 @@ const CARD_JS = [
   '    return a',
   '  }',
   '  const x0 = lx + INNER, y0 = PADY + 8, GRID = "#5c6370"',
+  BOX_JS,
   '  spec.lines.forEach((ln, r) => {',
   '    // A table line: its vertical lines through the line (a rule line: from its middle up or down, as the rule starts or ends) and,',
   '    // on a rule, the horizontal one across the middle.',
@@ -711,7 +828,9 @@ const CARD_JS = [
   '    if (ln.quote) fill(spec.color, x0 + 2, y0 + r * LH - 2, 3, LH)',
   '    for (const cc of ln.cs) if (((cc[3] || 0) & 4) !== 0) fill(spec.codeBg, x0 + cc[1] * CW, y0 + r * LH - 1, cc[2] * CW, LH - 2)',
   '    for (const cc of ln.cs) {',
-  '      const st = cc[3] || 0, wide = cc[2] === 2, a = attrsOf(st, wide), g = $(cc[0])',
+  '      const st = cc[3] || 0, wide = cc[2] === 2',
+  '      if ((st & 32) !== 0 && box(cc[0].codePointAt(0), cc[1], r, (st & 16) !== 0 ? HEAD : (st & 8) !== 0 ? LINK : spec.fg, ln.code ? spec.codeBg : spec.bg)) continue',
+  '      const a = attrsOf(st, wide), g = $(cc[0])',
   '      // A wide character is drawn larger and centred in its two cells; at the Latin size its glyph is narrower than the',
   '      // slot and Hangul reads as spaced out.',
   '      const gx = wide ? (2 * CW - g.sizeWithAttributes(a).width / S) / 2 : 0, gy = wide ? WIDE_DROP : 0',
