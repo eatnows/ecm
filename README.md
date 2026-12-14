@@ -160,6 +160,7 @@ setting.
 | `/ecm copy image` | Copy the last picture the mod showed, as an image (macOS). |
 | `/ecm copy card` | Draw Claude's last reply as a picture and copy it (macOS). |
 | `/ecm copy card user` | The same for the last message you typed. |
+| `/ecm copy card rendered` / `raw` | How a card is drawn: `rendered` (default) reads the markdown, `raw` draws the text as written. Kept across sessions. |
 | `/ecm img <path>` | Pin a picture above the prompt. |
 | `/ecm img --open <path>` | Open an image file (absolute path) in the default app. |
 | `/ecm img off` | Remove the pinned picture. `/ecm img` alone shows usage. |
@@ -246,8 +247,9 @@ A mod cannot set it: Claude Code reads it at launch, before a mod runs. Without 
 - A bubble adds two rows to a message's height (its top and bottom lines); the copy icons sit on the bottom line and add none.
 - A code block inside a list or a quote has no icon of its own; use `/ecm copy code n`.
 - A message card is drawn on macOS only (`osascript -l JavaScript` with AppKit, nothing to install), from the message's text, so it is
-  not the screen: markdown is not interpreted (`**bold**` and tables stay as written; only the fence lines of a code block are
-  left out and its lines get the code background), lines wrap at 80 cells, and it is cut at 200 lines with a note in the toast.
+  not the screen. `rendered` (the default) reads bold, italic, inline code, headings, lists, quotes and link text; tables, strikethrough
+  and anything it does not understand stay as written, and a code block loses only its fence lines and gets the code background.
+  `raw` draws every character as written. Lines wrap at 80 cells, and a card is cut at 200 lines with a note in the toast.
   The message stays on this machine: it is in a temporary folder while the picture is drawn, and the folder is removed after.
 - Copying an image, and converting non-PNG pictures, need macOS (`osascript`, `sips`). Without `sips` only PNGs under
   2 MiB are shown. Copying happens on the machine Claude Code runs on, so over SSH it is not your clipboard.

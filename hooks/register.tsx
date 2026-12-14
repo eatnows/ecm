@@ -43,6 +43,12 @@ const copyIcons = atom({ plugin: 'ecm', key: 'copy' } as const, 'hover', {
 const copyGlyph = atom({ plugin: 'ecm', key: 'copyGlyph' } as const, DEFAULT_COPY_GLYPH, {
   shape: 'glyph-1',
 })
+// How a message copied as a picture (the card) is drawn: `rendered` reads its markdown (bold, headings, lists, quotes, code,
+// links), `raw` draws the text as written. Kept in $.store (key `cardMode`).
+const CARD_MODES: readonly string[] = ['rendered', 'raw']
+const cardMode = atom({ plugin: 'ecm', key: 'cardMode' } as const, 'rendered', {
+  shape: 'card-mode-1',
+})
 // Whether Claude's reply has a bold line down its left edge, like a markdown quote (>).
 // On by default (it is there to tell Claude's text from yours at a glance); kept in $.store.
 const quote = atom({ plugin: 'ecm', key: 'quote' } as const, true, {
@@ -429,16 +435,26 @@ const copyText = async ($: Call, text: string, what: string, surface?: RenderSur
 // The layout is done here, in cells, so the script only draws: each character at its column, a code line on a darker
 // band, the bar on the side the message sits (Claude's left, yours right). The text is shown as written: markdown is
 // not interpreted, except that the fence lines of a code block are left out and its lines get the code background.
-type Card = { cols: number; side: 'left' | 'right'; lines: { cs: [string, number, number][]; code: boolean }[]; truncated: boolean }
+// A character of a card: the character, its column, its width in cells and, when it has any, its style (the ST_ flags).
+type CardChar = [string, number, number] | [string, number, number, number]
+type Card = { cols: number; side: 'left' | 'right'; lines: { cs: CardChar[]; code: boolean; quote?: true }[]; truncated: boolean }
+
+// What a character of a card is besides plain: the drawing script (CARD_JS) turns each flag into a font, a colour or a mark.
+const ST_BOLD = 1
+const ST_ITALIC = 2
+const ST_CODE = 4
+const ST_LINK = 8
+const ST_HEAD = 16
 
 // One line cut to the card's width: at the last space that fits (the space is dropped), else at the edge; a code line is
-// always cut at the edge. Each part keeps (character, column) pairs counted from its own start; `cardSpec` then adds the
+// always cut at the edge. The line starts at column `first` and each further part at `hang` (a list item's text hangs under
+// its first word). Each part keeps (character, column, style) triples counted from its own start; `cardSpec` then adds the
 // character's width in cells (2 for Hangul and the like), which the drawing script needs to size and centre a wide one.
-const wrapCells = (raw: string, isCode: boolean) => {
-  const out: [string, number][][] = []
-  let cur: [string, number][] = []
-  let col = 0
-  for (const ch of Array.from(raw)) {
+const wrapCells = (chars: [string, number][], isCode: boolean, first = 0, hang = 0) => {
+  const out: [string, number, number][][] = []
+  let cur: [string, number, number][] = []
+  let col = first
+  for (const [ch, st] of chars) {
     const w = cells(ch)
     if (w === 0) continue
     if (col + w > CARD_COLS) {
@@ -447,10 +463,10 @@ const wrapCells = (raw: string, isCode: boolean) => {
       const tail = at > 0 ? cur.slice(at + 1) : []
       out.push(head)
       const shift = tail.length > 0 ? tail[0]![1] : 0
-      cur = tail.map(([c, x]) => [c, x - shift] as [string, number])
-      col = cur.length > 0 ? cur[cur.length - 1]![1] + cells(cur[cur.length - 1]![0]) : 0
+      cur = tail.map(([c, x, t]) => [c, x - shift + hang, t] as [string, number, number])
+      col = cur.length > 0 ? cur[cur.length - 1]![1] + cells(cur[cur.length - 1]![0]) : hang
     }
-    cur.push([ch, col])
+    cur.push([ch, col, st])
     col += w
   }
   out.push(cur)
@@ -458,7 +474,91 @@ const wrapCells = (raw: string, isCode: boolean) => {
   return out
 }
 
-const cardSpec = (text: string, side: 'left' | 'right'): Card => {
+// The characters of one line of markdown with what each is: `**bold**` and `__bold__`, `*italic*` and `_italic_` (an underscore
+// inside a word, as in snake_case, is not one), `code`, [a link](url) (its text only), and a backslash before a mark. What is
+// not closed, or not understood, stays as written.
+const inlineChars = (src: string): [string, number][] => {
+  const out: [string, number][] = []
+  const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
+  const walk = (s: string, st: number) => {
+    let i = 0
+    while (i < s.length) {
+      const c = s[i]!
+      if (c === '\\' && i + 1 < s.length && /[\\`*_{}[\]()#+\-.!|~>]/.test(s[i + 1]!)) {
+        out.push([s[i + 1]!, st])
+        i += 2
+        continue
+      }
+      if (c === '`') {
+        const j = s.indexOf('`', i + 1)
+        if (j > i + 1) {
+          for (const ch of Array.from(s.slice(i + 1, j))) out.push([ch, st | ST_CODE])
+          i = j + 1
+          continue
+        }
+      }
+      if (c === '[') {
+        const m = /^\[([^\]]+)\]\(([^)\s]+)\)/.exec(s.slice(i))
+        if (m !== null) {
+          walk(m[1]!, st | ST_LINK)
+          i += m[0].length
+          continue
+        }
+      }
+      if (c === '*' || c === '_') {
+        const len = s[i + 1] === c ? 2 : 1
+        const mark = c.repeat(len)
+        const after = s[i + len]
+        if (after !== undefined && !/\s/.test(after) && (c === '*' || !isWord(s[i - 1]))) {
+          let j = s.indexOf(mark, i + len + 1)
+          while (j > 0 && (/\s/.test(s[j - 1]!) || (c === '_' && isWord(s[j + len])) || (len === 1 && s[j + 1] === c))) j = s.indexOf(mark, j + 1)
+          if (j > 0) {
+            walk(s.slice(i + len, j), st | (len === 2 ? ST_BOLD : ST_ITALIC))
+            i = j + len
+            continue
+          }
+        }
+      }
+      const ch = String.fromCodePoint(s.codePointAt(i)!)
+      out.push([ch, st])
+      i += ch.length
+    }
+  }
+  walk(src, 0)
+
+  return out
+}
+
+// What a line of a card is, apart from its plain text: a quote (`>`, a bar down its left), a heading (`#`, bold and coloured), a
+// list item (`-`, `*`, `+` or `1.`, with a bullet and its text hanging under the first word). A table row is drawn as written
+// (the second stage), and a line that is none of these is a paragraph line with its inline marks.
+const cardBlock = (raw: string) => {
+  let body = raw
+  let quote = false
+  while (/^\s*>/.test(body)) {
+    quote = true
+    body = body.replace(/^\s*>\s?/, '')
+  }
+  const base = quote ? 2 : 0
+  const plain = (chars: [string, number][], hang = 0) => ({ chars, first: base, hang: base + hang, quote })
+  if (/^\s*\|/.test(body)) return plain(Array.from(body).map(ch => [ch, 0] as [string, number]))
+  const heading = /^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/.exec(body)
+  if (heading !== null) return plain(inlineChars(heading[1]!).map(([ch, st]) => [ch, st | ST_BOLD | ST_HEAD] as [string, number]))
+  const item = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/.exec(body)
+  if (item !== null) {
+    const indent = item[1]!.length
+    const marker = /^[-*+]$/.test(item[2]!) ? (indent >= 2 ? '◦' : '•') : item[2]!
+    const lead = Array.from(' '.repeat(indent) + marker + ' ').map(ch => [ch, 0] as [string, number])
+
+    return plain([...lead, ...inlineChars(item[3]!)], indent + cells(marker) + 1)
+  }
+
+  return plain(inlineChars(body))
+}
+
+// The card's lines. `rendered` reads the markdown (see `cardBlock` and `inlineChars`); not rendered, every character is drawn as
+// written. A fenced block is code in both: its lines are drawn as written on the code band, the fence lines left out.
+const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card => {
   const rows: Card['lines'] = []
   let fenced = false
   for (const raw of text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')) {
@@ -466,7 +566,12 @@ const cardSpec = (text: string, side: 'left' | 'right'): Card => {
       fenced = !fenced
       continue
     }
-    for (const part of wrapCells(raw, fenced)) rows.push({ cs: part.filter(([ch]) => ch !== ' ').map(([ch, col]) => [ch, col, cells(ch)] as [string, number, number]), code: fenced })
+    const block = fenced || !rendered ? undefined : cardBlock(raw)
+    const chars = block?.chars ?? Array.from(raw).map(ch => [ch, 0] as [string, number])
+    for (const part of wrapCells(chars, fenced, block?.first ?? 0, block?.hang ?? 0)) {
+      const cs = part.filter(([ch]) => ch !== ' ').map(([ch, col, st]) => (st === 0 ? [ch, col, cells(ch)] : [ch, col, cells(ch), st]) as CardChar)
+      rows.push({ cs, code: fenced, ...(block?.quote === true ? { quote: true as const } : {}) })
+    }
   }
   while (rows.length > 0 && rows[rows.length - 1]!.cs.length === 0 && !rows[rows.length - 1]!.code) rows.pop()
   const truncated = rows.length > CARD_MAX_ROWS
@@ -508,15 +613,36 @@ const CARD_JS = [
   '  fill(spec.color, bx, PADY, BAR, FH)',
   '  fill(spec.color, lx, PADY, lineW, 1); fill(spec.color, lx, PADY + FH - 1, lineW, 1)',
   '  fill(spec.color, right ? lx : lx + lineW - 1, PADY, 1, FH)',
+  '  // A character is drawn by its style (the ST_ flags of cardSpec): bold and italic are fonts (an italic wide character is left',
+  '  // upright), a heading and a link a colour, a link also underlined, inline code a band behind it. Plain is `attrs`, as ever.',
+  '  const HEAD = "#E5C07B", LINK = "#6CB6FF"',
+  '  const fonts = {}',
+  '  const attrsOf = (st, wide) => {',
+  '    if (st === 0) return wide ? wideAttrs : attrs',
+  '    const key = st + (wide ? "w" : "n")',
+  '    if (fonts[key]) return fonts[key]',
+  '    const bold = (st & 1) !== 0, italic = (st & 2) !== 0 && !wide',
+  '    const name = wide ? (bold ? "AppleSDGothicNeo-SemiBold" : "Apple SD Gothic Neo") : "Menlo" + (bold && italic ? "-BoldItalic" : bold ? "-Bold" : italic ? "-Italic" : "")',
+  '    const font = $.NSFont.fontWithNameSize(name, (wide ? WIDE_SIZE : 13) * S)',
+  '    const c = rgb((st & 16) !== 0 ? HEAD : (st & 8) !== 0 ? LINK : spec.fg)',
+  '    const a = $.NSMutableDictionary.dictionary',
+  '    a.setObjectForKey(font.isNil() ? (wide ? wideAttrs : attrs).objectForKey($.NSFontAttributeName) : font, $.NSFontAttributeName)',
+  '    a.setObjectForKey($.NSColor.colorWithDeviceRedGreenBlueAlpha(c[0], c[1], c[2], 1), $.NSForegroundColorAttributeName)',
+  '    fonts[key] = a',
+  '    return a',
+  '  }',
   '  const x0 = lx + INNER, y0 = PADY + 8',
   '  spec.lines.forEach((ln, r) => {',
   '    if (ln.code) fill(spec.codeBg, lx + 6, y0 + r * LH - 2, lineW - 12, LH)',
+  '    if (ln.quote) fill(spec.color, x0 + 2, y0 + r * LH - 2, 3, LH)',
+  '    for (const cc of ln.cs) if (((cc[3] || 0) & 4) !== 0) fill(spec.codeBg, x0 + cc[1] * CW, y0 + r * LH - 1, cc[2] * CW, LH - 2)',
   '    for (const cc of ln.cs) {',
-  '      const wide = cc[2] === 2, a = wide ? wideAttrs : attrs, g = $(cc[0])',
+  '      const st = cc[3] || 0, wide = cc[2] === 2, a = attrsOf(st, wide), g = $(cc[0])',
   '      // A wide character is drawn larger and centred in its two cells; at the Latin size its glyph is narrower than the',
   '      // slot and Hangul reads as spaced out.',
   '      const gx = wide ? (2 * CW - g.sizeWithAttributes(a).width / S) / 2 : 0, gy = wide ? WIDE_DROP : 0',
   '      g.drawAtPointWithAttributes({ x: (x0 + cc[1] * CW + gx) * S, y: (H - (y0 + r * LH) - 14 - gy) * S }, a)',
+  '      if ((st & 8) !== 0) fill(LINK, x0 + cc[1] * CW, y0 + r * LH + 15, cc[2] * CW, 1)',
   '    }',
   '  })',
   '  rep.representationUsingTypeProperties($.NSPNGFileType, $()).writeToFileAtomically(argv[1], true)',
@@ -540,7 +666,7 @@ const copyCard = async ($: Call, text: string, side: 'left' | 'right') => {
   if (tmp === '') return say('could not copy card: no temp folder')
   const files = ['card.js', 'spec.json', 'card.png'].map(name => `${tmp}/${name}`)
   try {
-    const spec = cardSpec(text, side)
+    const spec = cardSpec(text, side, (await read($, cardMode)) === 'rendered')
     await $.fs.write(files[0]!, CARD_JS)
     await $.fs.write(files[1]!, JSON.stringify({ ...spec, bg: '#1e1e1e', fg: '#d4d4d4', codeBg: CODE_BG, color: side === 'left' ? CLAUDE_COLOR : USER_COLOR }))
     const ran = await $.process.run(['osascript', '-l', 'JavaScript', files[0]!, files[1]!, files[2]!])
@@ -1096,7 +1222,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ecm',
       description: 'ecm mods: pictures (img, fold, unfold), labels, bubbles, quote, copy',
-      argumentHint: 'img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]',
+      argumentHint: 'img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user|rendered|raw]',
     })
     // A failed read leaves labels off; it never stops the rest of session.start.
     if ((await $.store.get('labels').catch(() => undefined)) === true) await update($, labels, () => true)
@@ -1107,6 +1233,8 @@ export const register: Register = on => {
     if (typeof savedStyle === 'string' && BUBBLE_STYLE_NAMES.includes(savedStyle)) await update($, bubbleStyle, () => savedStyle)
     const savedQuote = await $.store.get('quote').catch(() => undefined)
     if (typeof savedQuote === 'boolean') await update($, quote, () => savedQuote)
+    const savedCard = await $.store.get('cardMode').catch(() => undefined)
+    if (typeof savedCard === 'string' && CARD_MODES.includes(savedCard)) await update($, cardMode, () => savedCard)
     const savedGlyph = await $.store.get('copyGlyph').catch(() => undefined)
     if (typeof savedGlyph === 'string' && isGlyph(savedGlyph)) await update($, copyGlyph, () => savedGlyph)
     const savedCopy = await $.store.get('copy').catch(() => undefined)
@@ -1170,7 +1298,13 @@ export const register: Register = on => {
 
         return say(await copyText($, block, `code ${n} of ${blocks.length}`))
       }
-      // /ecm copy card [user]: Claude's last reply (or your last message) drawn as a picture.
+      // /ecm copy card [user]: Claude's last reply (or your last message) drawn as a picture; `card rendered|raw` is how it is drawn.
+      if (rest === 'card' && (third === 'rendered' || third === 'raw')) {
+        await update($, cardMode, () => third)
+        await $.store.set('cardMode', third)
+
+        return say(`card ${third}`)
+      }
       if (rest === 'card') {
         const mine = third === 'user'
         const text = mine ? await lastUserText($) : await lastReply($)
@@ -1181,7 +1315,7 @@ export const register: Register = on => {
         return say(lastPicture === null ? 'no picture seen yet' : await copyImage($, lastPicture))
       }
 
-      return say(`copy icons are ${await copyMode($)}: /ecm copy icons hover|always|off · last · code [n] · image · card [user]`)
+      return say(`copy icons are ${await copyMode($)}: /ecm copy icons hover|always|off · last · code [n] · image · card [user|rendered|raw]`)
     }
     if (word === 'quote' && (rest === 'on' || rest === 'off')) {
       await setQuote($, rest === 'on')
@@ -1212,7 +1346,7 @@ export const register: Register = on => {
     }
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user]')
+    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user|rendered|raw]')
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

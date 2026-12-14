@@ -1347,6 +1347,86 @@ test('bubble widths: tables, fenced code, tabs, emoji and full-width letters', a
   expect(await spacerOf('✅⭐')).toBe(100 - (4 + 6))
 })
 
+// A card reads the markdown (`rendered`, the default) or draws the text as written (`raw`): bold, italic, inline code, headings,
+// lists, quotes and link text become flags on the characters (the drawing script turns them into fonts and colours); a table, an
+// unclosed mark and a fenced line stay as written; and a text with no marks has the same spec either way.
+test('/ecm copy card rendered|raw: markdown flags on the characters, the option kept, plain text the same either way', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  const markdown = [
+    '# Title *x*',
+    'a **bold** and *it* and `co` and [link](http://u) 한글',
+    '- item **b**',
+    '  - nested',
+    '2. two',
+    '> quoted',
+    '| t | **u** |',
+    'snake_case_name and 2 * 3 * 4 and **open',
+    '```',
+    '**not bold**',
+    '```',
+  ].join('\n')
+  w.rows = [{ role: 'assistant', text: markdown, toolUses: [] }]
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const files = new Map<string, string>()
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-c\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as never }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('fs.remove', () => ({ value: undefined }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  type Line = { cs: ([string, number, number] | [string, number, number, number])[]; code: boolean; quote?: true }
+  const specOf = async () => {
+    await runEcm($, 'copy card')
+
+    return JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines as Line[]
+  }
+  const word = (l: Line, flags?: number) => l.cs.filter(c => (c[3] ?? 0) === (flags ?? 0)).map(c => c[0]).join('')
+  const flagged = (l: Line, flag: number) => l.cs.filter(c => ((c[3] ?? 0) & flag) !== 0).map(c => c[0]).join('')
+
+  // Rendered is the default.
+  const lines = await specOf()
+  expect(lines[0]!.cs.map(c => c[0]).join('')).toBe('Titlex') // `#` gone (blanks are not kept); heading: bold + heading flag, italic inside too
+  expect(lines[0]!.cs.every(c => ((c[3] ?? 0) & 17) === 17)).toBe(true)
+  expect(flagged(lines[1]!, 1)).toBe('bold')
+  expect(flagged(lines[1]!, 2)).toBe('it')
+  expect(flagged(lines[1]!, 4)).toBe('co')
+  expect(flagged(lines[1]!, 8)).toBe('link') // the url is not drawn
+  expect(word(lines[1]!)).toBe('aandandand한글')
+  // A bullet and a hanging indent; a nested one is a smaller bullet, two cells in; a number stays.
+  expect(lines[2]!.cs.map(c => `${c[0]}${c[1]}`).slice(0, 3).join(' ')).toBe('•0 i2 t3')
+  expect(lines[3]!.cs[0]).toEqual(['◦', 2, 1])
+  expect(lines[4]!.cs.slice(0, 2).map(c => c[0]).join('')).toBe('2.')
+  // A quote: the mark is gone, the text moves two cells in and the line says it is a quote.
+  expect(lines[5]!.quote).toBe(true)
+  expect(lines[5]!.cs[0]).toEqual(['q', 2, 1])
+  // A table row, snake_case, a lone `*` and an unclosed ** stay as written; a fenced line is code, as written.
+  expect(lines[6]!.cs.map(c => c[0]).join('')).toBe('|t|**u**|')
+  expect(lines[6]!.cs.every(c => c[3] === undefined)).toBe(true)
+  expect(lines[7]!.cs.map(c => c[0]).join('')).toBe('snake_case_nameand2*3*4and**open')
+  expect(lines[7]!.cs.every(c => c[3] === undefined)).toBe(true)
+  expect(lines[8]).toMatchObject({ code: true })
+  expect(lines[8]!.cs.map(c => c[0]).join('')).toBe('**notbold**')
+
+  // `raw`: nothing is read; kept in the store, and a saved one is followed at the start.
+  expect((await runEcm($, 'copy card raw')).text).toBe('card raw')
+  expect(w.store.cardMode).toBe('raw')
+  const raw = await specOf()
+  expect(raw[0]!.cs.map(c => c[0]).join('')).toBe('#Title*x*')
+  expect(raw.every(l => l.quote === undefined && l.cs.every(c => c[3] === undefined))).toBe(true)
+  expect((await runEcm($, 'copy card rendered')).text).toBe('card rendered')
+  expect(w.store.cardMode).toBe('rendered')
+
+  // A text with no marks, and a code block, are the same either way.
+  w.rows = [{ role: 'assistant', text: 'Plain words, 한글 too. snake_case and 2 * 3.\n\n```js\nconst x = `a` // **c**\n```\nend', toolUses: [] }]
+  const same = JSON.stringify(await specOf())
+  await runEcm($, 'copy card raw')
+  expect(JSON.stringify(await specOf())).toBe(same)
+})
+
 // A table the engine draws wider than the room a bubble leaves it breaks (every line wraps, the borders land on the wrong rows).
 // Such a reply gets no bubble: the engine draws it whole, and the quote line stands in for the bar.
 test('a reply with a table too wide for a bubble is drawn without one; a table that fits, and a fenced one, keep it', async ($, on) => {

@@ -16,6 +16,8 @@ declare module 'claude-code' {
       // Whether Claude's reply has a bold yellow line down its left; also kept in $.store.
       quote: Shaped<boolean>
       copy: Shaped<string>
+      // How the copy-as-picture card is drawn: 'rendered' (markdown, the default) or 'raw'; also kept in $.store as cardMode.
+      cardMode: Shaped<string>
       // The character of the copy icon (one or two cells); also kept in $.store as copyGlyph.
       copyGlyph: Shaped<string>
     }
