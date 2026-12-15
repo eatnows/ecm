@@ -394,6 +394,22 @@ Anything else is drawn as code, as written: a generic (`~T~`), an annotation (`<
 `callback`, `style`, `classDef`, `cssClass`, `:::`, other relations (`()--`), a relation
 from a class to itself, more than 24 classes or 40 relations, a diagram wider than the card.
 
+## Pie charts in cards
+
+A `mermaid` block whose first line is `pie` (optionally with `showData` and `title …`) is drawn as the pie of a `chart` block.
+
+````markdown
+```mermaid
+pie showData title Pets
+  "Dogs" : 386
+  "Cats" : 85.5
+```
+````
+
+A slice is a quoted label, a colon and a number (not negative, up to 12 digits, not all zero); up to 8 slices; the title may be on its
+own line (`title …`). The value is always written beside the label, with the percentage, with or without `showData`. Anything else is
+drawn as code, as written: a label without quotes, a value that is not a number, `accTitle` and `accDescr`, more than 8 slices.
+
 ## Known limits
 
 - The bar's ends and the thin lines: the 75% bar has no half-height block to end on at the middle of a row, where the

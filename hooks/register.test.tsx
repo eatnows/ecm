@@ -2204,7 +2204,7 @@ test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, lif
   for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
   expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['sequenceDiagram', 'A->>B:x', 'loopeveryday', 'B->>A:y', 'end'])
   // Another kind of mermaid block is code, as before (until this draws it), and flowcharts are as ever.
-  expect(isCode(await linesOf(block('pie', '"a": 1')))).toBe(true)
+  expect(isCode(await linesOf(block('gantt', 'title t')))).toBe(true)
   expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
@@ -2411,6 +2411,57 @@ test('/ecm copy card rendered: a mermaid class diagram is drawn as class boxes a
   expect(isDrawn(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('classDiagram', 'A --> B')))).toBe(true)
+})
+
+test('/ecm copy card rendered: a mermaid pie is drawn as the pie chart; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+
+  // A slice for each line (none for a zero), the label, value and percentage beside it, the title over it; Hangul two cells wide.
+  const lines = await linesOf(block('pie showData title 반려동물', '  "강아지" : 386', "  '고양이' : 85.5", '  "Birds" : 15', '  "없음" : 0'))
+  expect(isDrawn(lines)).toBe(true)
+  expect(shapesOf(lines).filter(s => s[0] === 's').length).toBe(3)
+  expect(text(lines)).toContain('반려동물')
+  expect(text(lines)).toContain('강아지')
+  expect(text(lines)).toContain('386')
+  expect(text(lines)).toContain('(79.3%)')
+  expect(text(lines)).toContain('(17.6%)')
+  expect(text(lines)).toContain('없음')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '강').every(c => c[2] === 2)).toBe(true)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The first slice starts at the top and runs clockwise: from -90 degrees, 79.3% of the circle.
+  const first = shapesOf(lines).find(s => s[0] === 's')!
+  expect(first[4]).toBe(-90)
+  expect(Math.abs((first[5] as number) - (-90 + 360 * (386 / 486.5)))).toBeLessThan(1e-6)
+  // The title on its own line, or not at all; `pie` alone; the case of the words; a comment.
+  expect(text(await linesOf(block('pie', 'title Own line', '%% a comment', '"a" : 1', '"b" : 2')))).toContain('Ownline')
+  expect(isDrawn(await linesOf(block('PIE showData', '"a" : 1')))).toBe(true)
+  expect(text(await linesOf(block('pie', '"a" : 1')))).not.toContain('title')
+
+  // What is not drawn stays code, as written: a label without quotes, a value that is not a number or is negative, a title twice,
+  // accessibility lines, an empty label, more than 8 slices, no slice, all zero.
+  const bad = [
+    block('pie', 'a : 1'),
+    block('pie', '"a" : x'),
+    block('pie', '"a" : -1'),
+    block('pie', '"a" : 1e3'),
+    block('pie', '"a" : 1,5'),
+    block('pie', '"a"'),
+    block('pie title One', 'title Two', '"a" : 1'),
+    block('pie', 'accTitle: t', '"a" : 1'),
+    block('pie', '"" : 1'),
+    block('pie', ...Array.from({ length: 9 }, (_, i) => `"s${i}" : ${i + 1}`)),
+    block('pie'),
+    block('pie', '"a" : 0', '"b" : 0'),
+    block('pie showdata extra', '"a" : 1'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['pie', 'a:1'])
+  // The chart block and the other diagrams are as ever; raw is code.
+  expect(isDrawn(await linesOf('```chart\ntype: pie\nA: 1\nB: 2\n```'))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('pie', '"a" : 1')))).toBe(true)
 })
 
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing

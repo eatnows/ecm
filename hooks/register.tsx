@@ -743,7 +743,12 @@ const canvas = () => {
 // The lines of the card for a chart (see `Chart`), or undefined when it does not fit the card.
 const cardChart = (body: string[]): Card['lines'] | undefined => {
   const chart = parseChart(body)
-  if (chart === undefined) return undefined
+
+  return chart === undefined ? undefined : drawChart(chart)
+}
+
+// The drawing of a `Chart`, which a mermaid `pie` is turned into as well; undefined when it does not fit the card.
+const drawChart = (chart: Chart): Card['lines'] | undefined => {
   const { kind, names, labels, raw } = chart
   const vals = raw.map(row => row.map(Number))
   const ns = names.length
@@ -875,6 +880,41 @@ const cardChart = (body: string[]): Card['lines'] | undefined => {
   }
 
   return finish()
+}
+
+// A pie chart: a fenced block whose first line is `pie` (and `showData`, and `title …`), drawn as the chart block's pie.
+//
+//   ```mermaid
+//   pie showData title Pets
+//   "Dogs" : 386
+//   "Cats" : 85.5
+//   ```
+//
+// Each slice is a quoted label, a colon and a number (not negative, 12 digits at most; not all zero), up to 8 slices. The values are
+// always written beside the labels, with the percentage, with or without `showData`. Anything else is not drawn: the block stays code, as
+// written (a label not in quotes, a value that is not a number, `accTitle`, `accDescr`, more than 8 slices, no slice).
+const parsePie = (body: string[]): Chart | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  const head = /^pie(?:\s+showData)?(?:\s+title\s+(.+))?$/i.exec(src[0] ?? '')
+  if (head === null) return undefined
+  let title = head[1]?.trim() ?? ''
+  const labels: string[] = []
+  const raw: string[][] = []
+  for (const line of src.slice(1)) {
+    const t = /^title\s+(.+)$/i.exec(line)
+    if (t !== null) {
+      if (title !== '') return undefined
+      title = t[1]!.trim()
+      continue
+    }
+    const m = /^(["'])(.+?)\1\s*:\s*(\S+)$/.exec(line)
+    if (m === null || !/^\d{1,12}(?:\.\d{1,6})?$/.test(m[3]!)) return undefined
+    labels.push(m[2]!.trim())
+    raw.push([m[3]!])
+  }
+  if (labels.length === 0 || labels.length > CHART_MAX.pie || labels.includes('') || raw.every(row => Number(row[0]) === 0)) return undefined
+
+  return { kind: 'pie', title, unit: '', names: [''], labels, raw }
 }
 
 // A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
@@ -1665,6 +1705,11 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
 
   if (kind === 'sequencediagram') return cardSeq(body)
   if (kind === 'flowchart' || kind === 'graph') return cardFlow(body)
+  if (kind === 'pie') {
+    const chart = parsePie(body)
+
+    return chart === undefined ? undefined : drawChart(chart)
+  }
   const flow = kind === 'statediagram' || kind === 'statediagram-v2' ? parseState(body) : kind === 'classdiagram' || kind === 'classdiagram-v2' ? parseClasses(body) : undefined
   if (flow !== undefined) return drawFlow(flow)
 
