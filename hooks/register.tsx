@@ -1469,6 +1469,101 @@ const cardTimeline = (body: string[]): Card['lines'] | undefined => {
   return finish()
 }
 
+// A quadrant chart: a fenced block whose first line is `quadrantChart`, drawn as a square with a cross in it, the names of its four
+// quadrants at their tops, the names of the axes at its sides and a dot with its name for each point.
+//
+//   ```mermaid
+//   quadrantChart
+//   title Campaigns
+//   x-axis Low reach --> High reach        or just `x-axis Reach` (the left end's name only)
+//   y-axis Low engagement --> High engagement
+//   quadrant-1 Expand                      quadrant-1 top right, 2 top left, 3 bottom left, 4 bottom right
+//   Campaign A: [0.3, 0.6]                 name: [x, y], each from 0 to 1
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (a point out of 0 to 1 or not written so, a style (`:::class`, `radius:`,
+// `color:`), `classDef`, `config`, more than 20 points, a quadrant named twice, no point).
+type QuadrantPoint = { name: string; x: number; y: number }
+type Quadrant = { title: string; x: [string, string]; y: [string, string]; names: string[]; points: QuadrantPoint[] }
+const QUADRANT_MAX = { points: 20 }
+
+const parseQuadrant = (body: string[]): Quadrant | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^quadrantChart$/i.test(src[0] ?? '')) return undefined
+  const chart: Quadrant = { title: '', x: ['', ''], y: ['', ''], names: ['', '', '', ''], points: [] }
+  const seen = new Set<string>()
+  for (const line of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if ((m = /^title\s+(.+)$/i.exec(line)) !== null) chart.title = m[1]!.trim()
+    else if ((m = /^(x|y)-axis\s+(.+?)(?:\s*-->\s*(.+))?$/i.exec(line)) !== null) {
+      if (seen.has(m[1]!.toLowerCase())) return undefined
+      seen.add(m[1]!.toLowerCase())
+      chart[m[1]!.toLowerCase() as 'x']= [m[2]!.trim(), (m[3] ?? '').trim()]
+    } else if ((m = /^quadrant-([1-4])\s+(.+)$/i.exec(line)) !== null) {
+      if (chart.names[+m[1]! - 1] !== '') return undefined
+      chart.names[+m[1]! - 1] = m[2]!.trim()
+    } else if ((m = /^([^:]+?)\s*:\s*\[\s*(\d*\.?\d+)\s*,\s*(\d*\.?\d+)\s*\]$/.exec(line)) !== null) {
+      const [x, y] = [Number(m[2]), Number(m[3])]
+      if (x > 1 || y > 1) return undefined
+      chart.points.push({ name: m[1]!.trim(), x, y })
+    } else return undefined
+  }
+  if (chart.points.length === 0 || chart.points.length > QUADRANT_MAX.points) return undefined
+
+  return chart
+}
+
+// The lines of the card for a quadrant chart (see `Quadrant`), or undefined when it is not one this draws.
+const cardQuadrant = (body: string[]): Card['lines'] | undefined => {
+  const chart = parseQuadrant(body)
+  if (chart === undefined) return undefined
+  const { shapes, put, tag, fit, finish } = canvas()
+  const margin = Math.min(16, Math.max(cells(chart.y[0]), cells(chart.y[1])))
+  const x0 = Math.max(1, margin + (margin > 0 ? 2 : 0))
+  const pw = Math.min(46, CARD_COLS - 1 - x0)
+  const ph = 22
+  if (pw < 24) return undefined
+  let top = 0
+  if (chart.title !== '') put(top++, 0, clip(chart.title, CARD_COLS), ST_BOLD)
+  top++ // a blank line over the square
+  const right = (row: number, end: number, text: string) => put(row, Math.max(0, end - cells(text)), text)
+  // The square, its cross, and the names of the quadrants at their tops (the first top right, the second top left, the third bottom left,
+  // the fourth bottom right).
+  shapes.push(['p', [[x0, top], [x0 + pw, top], [x0 + pw, top + ph], [x0, top + ph], [x0, top]], 9, 1.3])
+  shapes.push(['l', x0 + pw / 2, top, x0 + pw / 2, top + ph, 8, 1], ['l', x0, top + ph / 2, x0 + pw, top + ph / 2, 8, 1])
+  const half = Math.floor(pw / 2) - 2
+  const corners = [[x0 + pw / 2 + 1, top + 0.5], [x0 + 1, top + 0.5], [x0 + 1, top + ph / 2 + 0.5], [x0 + pw / 2 + 1, top + ph / 2 + 0.5]]
+  chart.names.forEach((name, i) => {
+    if (name === '') return
+    const text = clip(name, half)
+    put(Math.floor(corners[i]![1]!), Math.round(corners[i]![0]! + (half - cells(text)) / 2), text, ST_BOLD)
+  })
+  // The axes: the names at the ends of the left (high over low) and at the bottom (low at the left, high at the right).
+  if (chart.y[0] !== '') right(top + 1, x0 - 1, clip(chart.y[1] === '' ? chart.y[0] : chart.y[1], margin))
+  if (chart.y[1] !== '') right(top + ph - 1, x0 - 1, clip(chart.y[0], margin))
+  const bottom = top + ph + 1
+  if (chart.x[0] !== '') put(bottom, x0, clip(chart.x[0], Math.floor(pw / 2) - 1))
+  if (chart.x[1] !== '') right(bottom, x0 + pw, clip(chart.x[1], Math.floor(pw / 2) - 1))
+  const names = chart.points.map(point => ({ ...point, text: clip(point.name, 16) }))
+  const taken: { row: number; col: number; w: number }[] = []
+  for (const point of names) {
+    const x = x0 + point.x * pw
+    const y = top + (1 - point.y) * ph
+    shapes.push(['d', x, y, 4.5, 0])
+    const w = cells(point.text)
+    const home = Math.min(top + ph - 1, Math.max(top, Math.round(y - 0.5)))
+    // The name goes to the right of its dot, else to the left, else a line down or up (and the same sides), where no other name is.
+    const places = [home, home + 1, home - 1].flatMap(row => [[row, Math.round(x + 1.3)], [row, Math.round(x - 1.3 - w)]] as const)
+    const free = places.find(([row, col]) => row >= top && row < top + ph && col >= x0 + 1 && col + w <= x0 + pw && !taken.some(t => t.row === row && col < t.col + t.w + 1 && t.col < col + w + 1))
+    if (free === undefined) continue
+    taken.push({ row: free[0], col: free[1], w })
+    tag(free[0], free[1], point.text)
+  }
+  fit(bottom + 1)
+
+  return finish()
+}
+
 // A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
 // LR, RL or BT; TB when left out), drawn as boxes and arrows. mermaid itself is not used: this reads the small part of its syntax below.
 //
@@ -2519,6 +2614,7 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
   if (kind === 'mindmap') return cardMindmap(body)
   if (kind === 'journey') return cardJourney(body)
   if (kind === 'timeline') return cardTimeline(body)
+  if (kind === 'quadrantchart') return cardQuadrant(body)
   if (kind === 'pie' || kind === 'xychart-beta' || kind === 'xychart') {
     const chart = kind === 'pie' ? parsePie(body) : parseXY(body)
 

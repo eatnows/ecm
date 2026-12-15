@@ -3174,6 +3174,90 @@ test('/ecm copy card rendered: a mermaid timeline is drawn as a line with a dot 
   expect(isCode(await linesOf(block('timeline', '2002 : a')))).toBe(true)
 })
 
+test('/ecm copy card rendered: a mermaid quadrant chart is drawn as a square with a cross, quadrant names, axis names and points; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const dots = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'd').map(s => ({ x: s[1] as number, y: s[2] as number }))
+  const square = (lines: CardLine[]) => {
+    const ps = shapesOf(lines).find(s => s[0] === 'p')![1] as number[][]
+
+    return { l: ps[0]![0]!, r: ps[1]![0]!, t: ps[0]![1]!, b: ps[2]![1]! }
+  }
+  const at = (lines: CardLine[], word: string) => {
+    const row = lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+    const cs = lines[row]!.cs
+    const i = cs.findIndex((_, k) => cs.slice(k, k + word.length).map(c => c[0]).join('') === word)
+
+    return { row, col: cs[i]![1] }
+  }
+
+  // A square with a cross; a dot for each point at its place in it (x from the left, y from the bottom: from 0 to 1), its name beside
+  // it; the quadrants' names in their tops (1 top right, 2 top left, 3 bottom left, 4 bottom right); the axes' names at the ends.
+  const lines = await linesOf(block('quadrantChart', 'title 캠페인', 'x-axis 낮은 도달 --> 높은 도달', 'y-axis 낮은 참여 --> 높은 참여', 'quadrant-1 확대', 'quadrant-2 홍보', 'quadrant-3 재평가', 'quadrant-4 개선', '캠페인 A: [0.3, 0.6]', 'Campaign E: [0.4, 0.34]', 'Campaign D: [0.78, 0.34]', 'Z: [1, 0]', 'O: [0, 1]'))
+  expect(isDrawn(lines)).toBe(true)
+  const sq = square(lines)
+  const ds = dots(lines)
+  expect(ds.length).toBe(5)
+  expect(Math.abs(ds[0]!.x - (sq.l + 0.3 * (sq.r - sq.l)))).toBeLessThan(1e-9)
+  expect(Math.abs(ds[0]!.y - (sq.t + 0.4 * (sq.b - sq.t)))).toBeLessThan(1e-9) // 0.6 up from the bottom
+  expect([ds[3]!.x, ds[3]!.y]).toEqual([sq.r, sq.b]) // [1, 0]: the bottom right corner
+  expect([ds[4]!.x, ds[4]!.y]).toEqual([sq.l, sq.t]) // [0, 1]: the top left corner
+  expect(ds[1]!.y).toBe(ds[2]!.y) // the same height
+  const cross = shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 8)
+  expect(cross.length).toBe(2)
+  const mid = { x: (sq.l + sq.r) / 2, y: (sq.t + sq.b) / 2 }
+  expect(cross.some(s => s[1] === mid.x && s[3] === mid.x)).toBe(true)
+  expect(cross.some(s => s[2] === mid.y && s[4] === mid.y)).toBe(true)
+  const [q1, q2, q3, q4] = ['확대', '홍보', '재평가', '개선'].map(w => at(lines, w))
+  expect(q1!.col).toBeGreaterThan(mid.x)
+  expect(q2!.col).toBeLessThan(mid.x)
+  expect(q1!.row).toBeLessThan(mid.y)
+  expect(q3!.row).toBeGreaterThanOrEqual(mid.y) // the row just under the cross
+  expect(q3!.col).toBeLessThan(mid.x)
+  expect(q4!.col).toBeGreaterThan(mid.x)
+  expect(at(lines, '높은참여').row).toBeLessThan(at(lines, '낮은참여').row) // high over low, at the left of the square
+  expect(at(lines, '높은참여').col).toBeLessThan(sq.l)
+  expect(at(lines, '낮은도달').col).toBeLessThan(at(lines, '높은도달').col) // low at the left, high at the right, under the square
+  expect(at(lines, '낮은도달').row).toBeGreaterThan(sq.b)
+  expect(text(lines)).toContain('캠페인A')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '캠').every(c => c[2] === 2)).toBe(true)
+  // No two names run into one another (E and D are on one row: one goes to the left of its dot).
+  const used = new Set<string>()
+  let clash = false
+  for (const [r, l] of lines.entries()) for (const c of l.cs) for (let k = 0; k < c[2]; k++) clash = clash || used.size === used.add(`${r}:${c[1] + k}`).size
+  expect(clash).toBe(false)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // Axes with one name, none or no quadrant names; no title; the case of the words; a comment.
+  const bare = await linesOf(block('QuadrantChart', '%% c', 'x-axis Reach', 'a: [0.5, 0.5]'))
+  expect(isDrawn(bare)).toBe(true)
+  expect(dots(bare).length).toBe(1)
+
+  // What is not drawn stays code, as written: a point out of 0 to 1 or written otherwise, a style, a config or class, more than 20
+  // points, a quadrant or an axis named twice, no point.
+  const bad = [
+    block('quadrantChart', 'a: [1.2, 0.5]'),
+    block('quadrantChart', 'a: [0.5]'),
+    block('quadrantChart', 'a: 0.5, 0.5'),
+    block('quadrantChart', 'a: [-0.5, 0.5]'),
+    block('quadrantChart', 'a:::class1: [0.5, 0.5]'),
+    block('quadrantChart', 'a: [0.5, 0.5] radius: 20'),
+    block('quadrantChart', 'classDef class1 color: #f00', 'a: [0.5, 0.5]'),
+    block('quadrantChart', ...Array.from({ length: 21 }, (_, i) => `p${i}: [0.5, 0.5]`)),
+    block('quadrantChart', 'quadrant-1 a', 'quadrant-1 b', 'p: [0.5, 0.5]'),
+    block('quadrantChart', 'quadrant-5 a', 'p: [0.5, 0.5]'),
+    block('quadrantChart', 'x-axis a', 'x-axis b', 'p: [0.5, 0.5]'),
+    block('quadrantChart', 'title only'),
+    block('quadrantChart'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[2]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['quadrantChart', 'a:0.5,0.5'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('timeline', '2002 : a')))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('quadrantChart', 'a: [0.5, 0.5]')))).toBe(true)
+})
+
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
 // (no toast) and its render hooks are never heard: the engine's own rows stay as they are. In a terminal session the same
 // rows are drawn as ever, and a terminal session with an app attached draws for the terminal only.

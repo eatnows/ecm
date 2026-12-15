@@ -311,7 +311,7 @@ sits at the line's far end). Hangul labels are two cells wide as everywhere.
 
 Anything else is drawn as code, as written: a subgraph in a subgraph, an arrow to a subgraph, a node in two subgraphs, a frame that would take in a node that is not in it (a node on a layer between the nodes of a subgraph, or a subgraph beside another that the layout interleaves), `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
 (`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
-(`quadrantChart`, `gitGraph`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
+(`gitGraph`, `sankey-beta`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
 `raw` mode draws every `mermaid` block as code too.
 
 ## Sequence diagrams in cards
@@ -569,6 +569,35 @@ timeline
 | `: event` | More events for the period above. |
 
 Anything else is drawn as code, as written: a period with no event, a line with no colon, more than 20 periods or 6 sections.
+
+## Quadrant charts in cards
+
+A `mermaid` block whose first line is `quadrantChart` is drawn as a square with a cross in it, the names of the quadrants in their tops,
+the names of the axes at its sides and a dot with its name for each point.
+
+````markdown
+```mermaid
+quadrantChart
+  title Campaigns
+  x-axis Low reach --> High reach
+  y-axis Low engagement --> High engagement
+  quadrant-1 Expand
+  quadrant-2 Promote
+  quadrant-3 Re-evaluate
+  quadrant-4 Improve
+  Campaign A: [0.3, 0.6]
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `title …` | The title. |
+| `x-axis Low --> High` · `y-axis Low --> High` | The names of the axes' ends (the left or low end alone is allowed). |
+| `quadrant-1` … `quadrant-4` | The names: 1 top right, 2 top left, 3 bottom left, 4 bottom right. |
+| `name: [x, y]` | A point, each from 0 to 1 (up to 20). A name that would run into another goes to the other side of its dot, or a line up or down. |
+
+Anything else is drawn as code, as written: a point out of 0 to 1, a style (`:::class`, `radius:`, `color:`), `classDef`, `config`, more
+than 20 points, a quadrant or an axis named twice.
 
 ## Known limits
 
