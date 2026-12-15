@@ -1421,7 +1421,7 @@ test('a picture\'s zoom opens a pane with the picture large, its whole size and 
   // A picture the model Read has a `zoom` beside its copy icon (hidden until the pointer is on the picture). A press opens the pane,
   // asked for the whole window, with the keyboard and Escape to close it.
   const ui = (await $.ui.mount(RESULT as never)) as unknown as Mounted
-  expect((await ui.findAll({ type: 'Button' })).some(b => b.props.label === 'zoom')).toBe(true)
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.props.label === '🔍')).toBe(true)
   await ui.press({ key: 'zoom:r:toolu_f' })
   expect(opened.length).toBe(1)
   expect(opened[0]).toMatchObject({ id: 'ecm-zoom', title: 'image', focus: true, closeOnEscape: true, placement: 'full' })

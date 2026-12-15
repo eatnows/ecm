@@ -199,8 +199,8 @@ const pictureRows = (
     // The icon alone: where it sits (by a message, a code block, a picture) says what it copies.
     const copyLabel = iconText
     const zoomKeys = zoomHotkey === undefined ? {} : { hotkey: zoomHotkey }
-    // `zoom` is a word, not a glyph: no font to guess; it goes where the copy icon goes (a picture is not a Button that can be pressed).
-    const zoomButton = <Button key={`zoom:${key}`} label="zoom" plain dimColor onPress={() => zoomIn($, pic, path)} {...zoomKeys} />
+    // A magnifier beside the copy icon: the Image is a leaf (no onPress, and a Button around it would hide the hover icon).
+    const zoomButton = <Button key={`zoom:${key}`} label="🔍" plain dimColor onPress={() => zoomIn($, pic, path)} {...zoomKeys} />
     const copyButton = (
       <Button
         key={`copy-image:${key}`}

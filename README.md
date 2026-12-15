@@ -192,7 +192,7 @@ or not the icon shows, so nothing moves when it appears and a long code line is 
 - An image you paste or drop into the prompt box (`[Image #1]` in your message) is shown under your message. The mod
   reads it while the prompt is submitted, so it is not drawn again after a reload or a resume.
 - Every picture has a one-line fold button.
-- A `zoom` button, beside the copy icon (it shows while the pointer is on the picture; `copy icons always` shows it beside the fold line,
+- A 🔍 button, beside the copy icon (it shows while the pointer is on the picture; `copy icons always` shows it beside the fold line,
   `off` hides both), shows the picture large in a pane of its own: the whole window where the terminal can give it, as large as the
   pane lets it be, with the name and the whole size, `Open original [o]` (the file, or a PNG of it, in the Preview app; ⌘W closes
   that), `Copy [c]` and `Close [x]`; Esc closes the pane too. Zooming another picture replaces the first. The picture in the pane is
