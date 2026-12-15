@@ -639,7 +639,7 @@ const cardTable = (lines: string[]): Card['lines'] | undefined => {
 // more than one series) is not a chart: the block is drawn as code, as written. The shapes are drawn by the script (CHART_JS);
 // every word and number is a character of the card (so the Hangul is two cells wide as everywhere), and a chart takes a block of
 // lines of the card, a blank one before and after: the first line carries the shapes in `chart`, the others are marked `pad`.
-type Chart = { kind: 'bar' | 'hbar' | 'line' | 'pie'; title: string; unit: string; names: string[]; labels: string[]; raw: string[][] }
+type Chart = { kind: 'bar' | 'hbar' | 'line' | 'pie'; title: string; unit: string; names: string[]; labels: string[]; raw: string[][]; range?: [number, number] } // range: the axis wanted (else from 0 to the highest value)
 // A shape in cells (column, line from the top of the chart; a radius in points): ['r', x, y, w, h, colour], ['l', x1, y1, x2, y2, colour,
 // width], ['p', points, colour, width], ['f', points, colour], ['d', x, y, radius, colour], ['s', x, y, radius, from, to, colour]. A
 // colour is an index of the script's palette: 0 to 7 the series, 8 a grid line, 9 the axis, 10 the card's background.
@@ -681,10 +681,10 @@ const parseChart = (body: string[]): Chart | undefined => {
   return { kind, title, unit, names, labels, raw }
 }
 
-// The axis for a range: 0 is always in it, the step is 1, 2, 2.5, 5 or 10 times a power of ten, about four steps.
-const niceScale = (lo: number, hi: number) => {
-  const min = Math.min(0, lo)
-  const max = Math.max(0, hi) === min ? min + 1 : Math.max(0, hi)
+// The axis for a range: 0 is always in it (unless `zero` is false: then the range is the axis, widened to whole steps), the step is 1, 2, 2.5, 5 or 10 times a power of ten, about four steps.
+const niceScale = (lo: number, hi: number, zero = true) => {
+  const min = zero ? Math.min(0, lo) : lo
+  const max = (zero ? Math.max(0, hi) : hi) === min ? min + 1 : zero ? Math.max(0, hi) : hi
   const raw = (max - min) / 4
   const mag = 10 ** Math.floor(Math.log10(raw))
   const f = raw / mag
@@ -799,7 +799,8 @@ const drawChart = (chart: Chart): Card['lines'] | undefined => {
     })
     fit(top + 11)
   } else if (kind === 'hbar') {
-    const scale = niceScale(Math.min(...all), Math.max(...all))
+    const scale = chart.range === undefined ? niceScale(Math.min(...all), Math.max(...all)) : niceScale(chart.range[0], chart.range[1], false)
+    const base = Math.min(Math.max(0, scale.min), scale.max) // where the bars start: 0, or the end of the axis nearest it
     const lw = Math.min(16, Math.max(...labels.map(label => cells(label))))
     const vw = Math.max(...raw.flat().map(token => token.length))
     const left = lw + 2
@@ -809,7 +810,7 @@ const drawChart = (chart: Chart): Card['lines'] | undefined => {
     const bottom = top + block * labels.length - (ns > 1 ? 1 : 0)
     for (let t = 0; t <= scale.n; t++) {
       const v = scale.min + t * scale.step
-      shapes.push(['l', x(v), top, x(v), bottom, v === 0 ? 9 : 8, 1])
+      shapes.push(['l', x(v), top, x(v), bottom, v === base ? 9 : 8, 1])
       center(bottom, x(v), tidy(v))
     }
     labels.forEach((label, i) => {
@@ -817,14 +818,15 @@ const drawChart = (chart: Chart): Card['lines'] | undefined => {
       put(first, 0, clip(label, lw))
       vals[i]!.forEach((v, s) => {
         const row = first + s
-        shapes.push(['r', Math.min(x(0), x(v)), row + 0.15, Math.abs(x(v) - x(0)), 0.7, s])
-        tag(row, v >= 0 ? Math.ceil(x(v)) + 1 : Math.ceil(x(0)) + 1, raw[i]![s]!)
+        shapes.push(['r', Math.min(x(base), x(v)), row + 0.15, Math.abs(x(v) - x(base)), 0.7, s])
+        tag(row, v >= base ? Math.ceil(x(v)) + 1 : Math.ceil(x(base)) + 1, raw[i]![s]!)
       })
     })
     fit(bottom + 1)
   } else {
     // bar and line: the values up the left, a line across at each, the labels along the bottom.
-    const scale = niceScale(Math.min(...all), Math.max(...all))
+    const scale = chart.range === undefined ? niceScale(Math.min(...all), Math.max(...all)) : niceScale(chart.range[0], chart.range[1], false)
+    const base = Math.min(Math.max(0, scale.min), scale.max) // where the bars start: 0, or the end of the axis nearest it
     const rowsPer = Math.max(1, Math.floor(12 / scale.n))
     const plot = scale.n * rowsPer
     const ticks = Array.from({ length: scale.n + 1 }, (_, t) => scale.max - t * scale.step)
@@ -840,7 +842,7 @@ const drawChart = (chart: Chart): Card['lines'] | undefined => {
       shapes.push(['l', left - 0.2, row + 0.5, CARD_COLS - 1, row + 0.5, 8, 1])
     })
     shapes.push(['l', left - 0.2, top + 0.5, left - 0.2, top + plot + 0.5, 9, 1])
-    const negative = all.some(v => v < 0)
+    const negative = all.some(v => v < base)
     const labelRow = top + plot + 1 + (negative ? 1 : 0)
     labels.forEach((label, i) => center(labelRow, left + (i + 0.5) * slot, clip(label, Math.max(2, Math.floor(slot) - 1))))
     const mid = (i: number) => left + (i + 0.5) * slot
@@ -852,9 +854,9 @@ const drawChart = (chart: Chart): Card['lines'] | undefined => {
       vals.forEach((row, i) => {
         row.forEach((v, s) => {
           const bx = mid(i) - group / 2 + s * bw
-          shapes.push(['r', bx + (ns > 1 ? 0.08 : 0), Math.min(y(v), y(0)), bw - (ns > 1 ? 0.16 : 0), Math.abs(y(v) - y(0)), s])
+          shapes.push(['r', bx + (ns > 1 ? 0.08 : 0), Math.min(y(v), y(base)), bw - (ns > 1 ? 0.16 : 0), Math.abs(y(v) - y(base)), s])
           const text = raw[i]![s]!
-          if (cells(text) <= (ns === 1 ? slot - 0.5 : bw)) tagAt(v >= 0 ? above(v) : below(v), bx + bw / 2, text)
+          if (cells(text) <= (ns === 1 ? slot - 0.5 : bw)) tagAt(v >= base ? above(v) : below(v), bx + bw / 2, text)
         })
       })
     } else {
@@ -875,7 +877,7 @@ const drawChart = (chart: Chart): Card['lines'] | undefined => {
         })
       })
     }
-    shapes.push(['l', left - 0.2, y(0), CARD_COLS - 1, y(0), 9, 1.5])
+    shapes.push(['l', left - 0.2, y(base), CARD_COLS - 1, y(base), 9, 1.5])
     fit(labelRow + 1)
   }
 
@@ -915,6 +917,54 @@ const parsePie = (body: string[]): Chart | undefined => {
   if (labels.length === 0 || labels.length > CHART_MAX.pie || labels.includes('') || raw.every(row => Number(row[0]) === 0)) return undefined
 
   return { kind: 'pie', title, unit: '', names: [''], labels, raw }
+}
+
+// An XY chart: a fenced block whose first line is `xychart-beta` (or `xychart`; and `horizontal`), drawn as the chart block's bars or lines.
+//
+//   ```mermaid
+//   xychart-beta
+//   title "Sales"
+//   x-axis [jan, feb, "mar 24"]          the labels; a title before them is left out
+//   y-axis "Revenue" 0 --> 100           the unit shown with the title, and the axis wanted (both may be left out)
+//   bar [10, 40, 25]                     bar or line, a number for each label (more than one of the same kind: a series each)
+//   ```
+//
+// `horizontal` turns bars to bars across (hbar). Anything else is not drawn: the block stays code, as written (bars and lines together,
+// `horizontal` with a line, an x axis of numbers (`x-axis 1 --> 10`), a missing x axis or series, a number that is not one, a count that is
+// not the labels', values outside the y axis, an axis from a higher number to a lower, more than 4 series, more than 12 labels (20 across),
+// `accTitle`, `accDescr`, `config`).
+const parseXY = (body: string[]): Chart | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  const head = /^xychart(?:-beta)?(\s+horizontal)?$/i.exec(src[0] ?? '')
+  if (head === null) return undefined
+  const unquote = (text: string) => text.trim().replace(/^"(.*)"$/, '$1')
+  const list = (text: string) => text.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(unquote)
+  let title = ''
+  let unit = ''
+  let labels: string[] | undefined
+  let range: [number, number] | undefined
+  const series: { kind: string; values: string[] }[] = []
+  for (const line of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if ((m = /^title\s+(.+)$/i.exec(line)) !== null) title = unquote(m[1]!)
+    else if ((m = /^x-axis(?:\s+("[^"]*"|[^\s[]+))?\s*\[(.*)\]$/.exec(line)) !== null) {
+      if (labels !== undefined) return undefined
+      labels = list(m[2]!)
+    } else if ((m = /^y-axis(?:\s+("[^"]*"|[^\s\d-][^\s]*))?(?:\s+(-?\d+(?:\.\d+)?)\s*-->\s*(-?\d+(?:\.\d+)?))?$/.exec(line)) !== null) {
+      unit = unquote(m[1] ?? '')
+      if (m[2] !== undefined) range = [Number(m[2]), Number(m[3])]
+    } else if ((m = /^(bar|line)\s+\[(.*)\]$/i.exec(line)) !== null) series.push({ kind: m[1]!.toLowerCase(), values: list(m[2]!) })
+    else return undefined
+  }
+  if (labels === undefined || series.length === 0 || series.length > 4 || series.some(x => x.kind !== series[0]!.kind)) return undefined
+  const horizontal = head[1] !== undefined
+  const kind = series[0]!.kind === 'bar' ? (horizontal ? 'hbar' : 'bar') : horizontal ? undefined : 'line'
+  if (kind === undefined || labels.length === 0 || labels.length > CHART_MAX[kind] || labels.some(label => label === '')) return undefined
+  if (series.some(x => x.values.length !== labels!.length || !x.values.every(v => /^-?\d{1,12}(?:\.\d{1,6})?$/.test(v)))) return undefined
+  if (range !== undefined && (range[0] >= range[1] || series.some(x => x.values.some(v => Number(v) < range![0] || Number(v) > range![1])))) return undefined
+  const n = series.length
+
+  return { kind, title, unit, names: n === 1 ? [''] : series.map((_, i) => String(i + 1)), labels, raw: labels.map((_, i) => series.map(x => x.values[i]!)), ...(range === undefined ? {} : { range }) }
 }
 
 // A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
@@ -1705,8 +1755,8 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
 
   if (kind === 'sequencediagram') return cardSeq(body)
   if (kind === 'flowchart' || kind === 'graph') return cardFlow(body)
-  if (kind === 'pie') {
-    const chart = parsePie(body)
+  if (kind === 'pie' || kind === 'xychart-beta' || kind === 'xychart') {
+    const chart = kind === 'pie' ? parsePie(body) : parseXY(body)
 
     return chart === undefined ? undefined : drawChart(chart)
   }

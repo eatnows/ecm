@@ -2464,6 +2464,75 @@ test('/ecm copy card rendered: a mermaid pie is drawn as the pie chart; anything
   expect(isCode(await linesOf(block('pie', '"a" : 1')))).toBe(true)
 })
 
+test('/ecm copy card rendered: a mermaid xychart is drawn as the bar or line chart; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const bars = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'r' && typeof s[5] === 'number' && s[5] < 8)
+  const polylines = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'p')
+
+  // Bars from the axis wanted: the labels along the bottom, the values over the bars, the title with the unit over it.
+  const lines = await linesOf(block('xychart-beta', 'title "월별 매출"', 'x-axis [1월, 2월, "3월 말"]', 'y-axis "만원" 4000 --> 11000', 'bar [5000, 6000, 7500]'))
+  expect(isDrawn(lines)).toBe(true)
+  expect(bars(lines).length).toBe(3)
+  expect(text(lines)).toContain('월별매출(만원)')
+  expect(text(lines)).toContain('3월말')
+  expect(text(lines)).toContain('7500')
+  expect(text(lines)).toContain('4000') // the axis starts where it was asked to
+  expect(text(lines)).toContain('12000') // widened to whole steps
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '월').every(c => c[2] === 2)).toBe(true)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The bars start at the bottom of the axis: the lowest one is the shortest and all end on the axis line.
+  const heights = bars(lines).map(s => s[4] as number)
+  expect(heights[0]!).toBeLessThan(heights[1]!)
+  expect(heights[1]!).toBeLessThan(heights[2]!)
+  const bottoms = bars(lines).map(s => (s[2] as number) + (s[4] as number))
+  expect(new Set(bottoms.map(b => b.toFixed(6))).size).toBe(1)
+  // Without an axis it is from 0 (and what a chart block does); lines, and more than one series of them; horizontal bars.
+  const zero = await linesOf(block('xychart-beta', 'x-axis [a, b]', 'bar [10, 40]'))
+  expect(text(zero)).toContain('40')
+  expect(text(zero)).toContain('0')
+  const two = await linesOf(block('xychart', 'x-axis [a, b, c]', 'line [1, 3, 2]', 'line [3, 1, 2]'))
+  expect(isDrawn(two)).toBe(true)
+  expect(polylines(two).filter(s => s[2] === 0 || s[2] === 1).length).toBe(2)
+  const across = await linesOf(block('xychart-beta horizontal', 'x-axis [a, b]', 'bar [10, 40]'))
+  expect(isDrawn(across)).toBe(true)
+  expect(bars(across).length).toBe(2)
+  expect((bars(across)[1]![3] as number)).toBeGreaterThan(bars(across)[0]![3] as number) // wide, not tall
+  // A negative value sits below the line; the title may be left out; a comment; the case of the words.
+  expect(isDrawn(await linesOf(block('XYChart-Beta', '%% c', 'x-axis [a, b]', 'bar [-5, 5]')))).toBe(true)
+
+  // What is not drawn stays code, as written: bars and lines together, a horizontal line, an x axis of numbers or none, no series, a
+  // value that is not a number, a count that is not the labels', values outside the axis, an axis backwards, five series, thirteen labels.
+  const bad = [
+    block('xychart-beta', 'x-axis [a, b]', 'bar [1, 2]', 'line [1, 2]'),
+    block('xychart-beta horizontal', 'x-axis [a, b]', 'line [1, 2]'),
+    block('xychart-beta', 'x-axis 1 --> 10', 'bar [1, 2]'),
+    block('xychart-beta', 'bar [1, 2]'),
+    block('xychart-beta', 'x-axis [a, b]'),
+    block('xychart-beta', 'x-axis [a, b]', 'bar [1, x]'),
+    block('xychart-beta', 'x-axis [a, b]', 'bar [1, 2, 3]'),
+    block('xychart-beta', 'x-axis [a, b]', 'y-axis 0 --> 5', 'bar [1, 9]'),
+    block('xychart-beta', 'x-axis [a, b]', 'y-axis 5 --> 0', 'bar [1, 2]'),
+    block('xychart-beta', 'x-axis [a, b]', ...Array.from({ length: 5 }, () => 'bar [1, 2]')),
+    block('xychart-beta', `x-axis [${Array.from({ length: 13 }, (_, i) => `l${i}`).join(', ')}]`, `bar [${Array.from({ length: 13 }, () => '1').join(', ')}]`),
+    block('xychart-beta', 'x-axis [a, b]', 'x-axis [c, d]', 'bar [1, 2]'),
+    block('xychart-beta', 'accTitle: t', 'x-axis [a, b]', 'bar [1, 2]'),
+    block('xychart-beta', 'x-axis [a, , b]', 'bar [1, 2, 3]'),
+    block('xychart-beta', 'x-axis [a, b]', 'bar [1e3, 2]'),
+    block('xychart-beta'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[3]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['xychart-beta', 'bar[1,2]'])
+  // The chart block is as ever (from 0), and the other diagrams too; raw is code.
+  const chart = await linesOf('```chart\ntype: bar\nA: 5\nB: 9\n```')
+  expect(isDrawn(chart)).toBe(true)
+  expect(text(chart)).toContain('10')
+  expect(isDrawn(await linesOf(block('pie', '"a" : 1')))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('xychart-beta', 'x-axis [a]', 'bar [1]')))).toBe(true)
+})
+
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
 // (no toast) and its render hooks are never heard: the engine's own rows stay as they are. In a terminal session the same
 // rows are drawn as ever, and a terminal session with an app attached draws for the terminal only.

@@ -410,6 +410,31 @@ A slice is a quoted label, a colon and a number (not negative, up to 12 digits, 
 own line (`title …`). The value is always written beside the label, with the percentage, with or without `showData`. Anything else is
 drawn as code, as written: a label without quotes, a value that is not a number, `accTitle` and `accDescr`, more than 8 slices.
 
+## XY charts in cards
+
+A `mermaid` block whose first line is `xychart-beta` (or `xychart`) is drawn as the bar or line chart of a `chart` block.
+
+````markdown
+```mermaid
+xychart-beta
+  title "Sales"
+  x-axis [jan, feb, "mar 24"]
+  y-axis "Revenue" 4000 --> 11000
+  bar [5000, 6000, 7500]
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `title "text"` | The title. |
+| `x-axis [a, b, "c d"]` | The labels (up to 12, 20 across); a title before the list is not drawn. |
+| `y-axis "unit" 0 --> 100` | The unit, shown with the title, and the axis wanted (widened to whole steps; the values must lie inside it). Both may be left out: then the axis starts at 0 as in a `chart` block. |
+| `bar [..]` · `line [..]` | A series: a number for each label. More than one of the same kind are drawn together (up to 4). |
+| `xychart-beta horizontal` | Bars across. |
+
+Anything else is drawn as code, as written: bars and lines together, a horizontal line, an x axis of numbers (`x-axis 1 --> 10`) or none,
+a count of values that is not the labels', a value that is not a number, `accTitle`, `accDescr`, `config`.
+
 ## Known limits
 
 - The bar's ends and the thin lines: the 75% bar has no half-height block to end on at the middle of a row, where the
