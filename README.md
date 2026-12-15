@@ -334,6 +334,34 @@ A long text is wrapped when the diagram would be wider than the card. Anything e
 participants, a message with no text, more than 8 participants or 40 messages and notes, a text of more than three lines, a diagram
 wider than the card.
 
+## State diagrams in cards
+
+A `mermaid` block whose first line is `stateDiagram` or `stateDiagram-v2` is drawn like a flowchart: a rounded box for each state, a dot
+for the start and a ringed dot for the end, an arrow for each transition (same layers, same layout notes as above).
+
+````markdown
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Idle
+  Idle --> Running : start
+  Running --> Idle : stop
+  Running --> [*]
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `direction LR` · `RL` · `TB` · `BT` | The direction (top to bottom when left out). |
+| `A --> B` · `A --> B : label` | A transition, with a label. A state is made when first named. |
+| `[*] --> A` · `A --> [*]` | `[*]` on the left is the start, on the right the end (one of each). |
+| `state "Long name" as A` · `A : text` | A state with a text of its own (one line of text; `<br>` is read). |
+
+Anything else is drawn as code, as written: a state with states in it (`state A { … }`), `<<fork>>`, `<<choice>>`, `<<join>>`, `--`, `note`,
+`style`, `classDef`, `class`, `click`, a state's text twice, a transition from a state to itself, more than 24 states or 40 transitions,
+a diagram wider than the card. Two transitions between the same two states are drawn on one line (a head at each end, the two labels
+side by side).
+
 ## Known limits
 
 - The bar's ends and the thin lines: the 75% bar has no half-height block to end on at the middle of a row, where the

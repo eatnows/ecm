@@ -893,10 +893,11 @@ const cardChart = (body: string[]): Card['lines'] | undefined => {
 // start (an arrow that closes a loop points back), the order in a layer is swept to cut crossings, and an arrow leaves a node's middle,
 // runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
 // characters of the card.
-type FlowShape = 'rect' | 'round' | 'diamond' | 'circle'
+type BoxKind = 'rect' | 'round' | 'diamond' | 'circle'
+type FlowShape = BoxKind | 'start' | 'end' // start and end: the dot and the ringed dot of a state diagram, with no text
 type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean }
 type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape }[]; edges: FlowEdge[] }
-const FLOW_SHAPES: Record<string, [FlowShape, string]> = { '((': ['circle', '))'], '(': ['round', ')'], '[': ['rect', ']'], '{': ['diamond', '}'] }
+const FLOW_SHAPES: Record<string, [BoxKind, string]> = { '((': ['circle', '))'], '(': ['round', ')'], '[': ['rect', ']'], '{': ['diamond', '}'] }
 const FLOW_ARROWS: Record<string, [FlowEdge['line'], boolean]> = {
   '-->': ['solid', true], '---': ['solid', false], '-.->': ['dotted', true], '-.-': ['dotted', false], '==>': ['thick', true], '===': ['thick', false],
 }
@@ -1039,7 +1040,7 @@ const stroke = (shapes: Shape[], line: number[][], style: FlowEdge['line'], colo
 }
 
 // The outline of a box of `w` by `h` cells at (bx, by): a line through the middle of the cells along its edge.
-const boxShape = (shape: FlowShape, bx: number, by: number, w: number, h: number): number[][] => {
+const boxShape = (shape: BoxKind, bx: number, by: number, w: number, h: number): number[][] => {
   const l = bx + 0.5
   const r = bx + w - 0.5
   const t = by + 0.5
@@ -1059,6 +1060,67 @@ const boxShape = (shape: FlowShape, bx: number, by: number, w: number, h: number
   return [[l, t], [r, t], [r, b], [l, b], [l, t]]
 }
 
+// A state diagram: a fenced block whose first line is `stateDiagram` or `stateDiagram-v2`, drawn as the flowchart is (the same layers,
+// boxes and arrows; a state is a rounded box, the start a dot and the end a ringed dot).
+//
+//   ```mermaid
+//   stateDiagram-v2
+//   direction LR                    TB (the default), TD, LR, RL or BT
+//   [*] --> Idle                    [*] on the left is the start, on the right the end
+//   Idle --> Running : start        a label on the arrow
+//   Running --> [*]
+//   state "Waiting for input" as Wait         a state with a longer name than its id
+//   Wait : a text of its own        (one line of text for a state)
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (a state with states in it, `<<fork>>`, `<<choice>>` and `<<join>>`, `--`
+// for states side by side, `note`, `style`, `classDef`, `class`, `click`, `hide`, `scale`, a state's text on two lines, a transition from
+// a state to itself, a label of more than four lines, more than 24 states or 40 transitions, a diagram wider than the card).
+const STATE_WORDS = new Set([...FLOW_WORDS, 'state', 'note', 'hide', 'scale'])
+
+const parseState = (body: string[]): Flow | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^stateDiagram(?:-v2)?$/i.test(src[0] ?? '')) return undefined
+  let dir: Flow['dir'] = 'TB'
+  const nodes = new Map<string, Flow['nodes'][number]>()
+  const edges: FlowEdge[] = []
+  const texts = new Set<string>()
+  const ID = '([\\p{L}\\p{N}_]+)'
+  const node = (id: string, role: 'from' | 'to' | 'is') => {
+    const key = id === '[*]' ? (role === 'from' ? '[*]start' : '[*]end') : id
+    if (!nodes.has(key)) nodes.set(key, { id: key, label: id === '[*]' ? '' : id, shape: id === '[*]' ? (role === 'from' ? 'start' : 'end') : 'round' })
+
+    return key
+  }
+  for (const s of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if ((m = /^direction\s+(TB|TD|LR|RL|BT)$/i.exec(s)) !== null) dir = m[1]!.toUpperCase().replace('TD', 'TB') as Flow['dir']
+    else if ((m = new RegExp(`^(\\[\\*\\]|${ID})\\s*-->\\s*(\\[\\*\\]|${ID})(?:\\s*:\\s*(.+))?$`, 'u').exec(s)) !== null) {
+      const from = node(m[1]!, 'from')
+      const to = node(m[3]!, 'to')
+      const label = words(m[5] ?? '')
+      if (from === to || (m[5] !== undefined && label === '')) return undefined
+      const edge: FlowEdge = { from, to, label, line: 'solid', arrow: true }
+      if (!edges.some(e => JSON.stringify(e) === JSON.stringify(edge))) edges.push(edge)
+    } else if ((m = new RegExp(`^state\\s+"([^"]+)"\\s+as\\s+${ID}$`, 'u').exec(s)) !== null) {
+      const id = node(m[2]!, 'is')
+      if (texts.has(id)) return undefined
+      texts.add(id)
+      nodes.get(id)!.label = words(m[1]!)
+    } else if ((m = new RegExp(`^${ID}\\s*:\\s*(.+)$`, 'u').exec(s)) !== null) {
+      const id = node(m[1]!, 'is')
+      if (texts.has(id)) return undefined
+      texts.add(id)
+      nodes.get(id)!.label = words(m[2]!)
+    } else if ((m = new RegExp(`^${ID}$`, 'u').exec(s)) !== null) node(m[1]!, 'is')
+    else return undefined
+    if ([...nodes.values()].some(n => STATE_WORDS.has(n.id))) return undefined
+  }
+  if (edges.length === 0 || nodes.size > FLOW_MAX.nodes || edges.length > FLOW_MAX.edges) return undefined
+
+  return { dir, nodes: [...nodes.values()], edges }
+}
+
 // An item of the layout: a node (the first ones, as the block lists them) or the point where a long arrow passes a layer. Its box is
 // `w` by `h` cells, `b` its place across the layers.
 type FlowItem = { text: string[]; shape: FlowShape; w: number; h: number; layer: number; b: number }
@@ -1066,7 +1128,12 @@ type FlowItem = { text: string[]; shape: FlowShape; w: number; h: number; layer:
 // The lines of the card for a flowchart (see `Flow`), or undefined when it is not one this draws or does not fit the card.
 const cardFlow = (body: string[]): Card['lines'] | undefined => {
   const flow = parseFlow(body)
-  if (flow === undefined) return undefined
+
+  return flow === undefined ? undefined : drawFlow(flow)
+}
+
+// The layout and the drawing of a `Flow`, which a state diagram is turned into as well; undefined when it does not fit the card.
+const drawFlow = (flow: Flow): Card['lines'] | undefined => {
   const horiz = flow.dir === 'LR' || flow.dir === 'RL'
   const n = flow.nodes.length
   const index = new Map(flow.nodes.map((node, i) => [node.id, i]))
@@ -1074,6 +1141,10 @@ const cardFlow = (body: string[]): Card['lines'] | undefined => {
   // The boxes. A diamond and a circle are wider than their text so that the text sits inside the slanted or curved lines.
   const items: FlowItem[] = []
   for (const node of flow.nodes) {
+    if (node.shape === 'start' || node.shape === 'end') {
+      items.push({ text: [], shape: node.shape, w: node.shape === 'start' ? 2 : 6, h: node.shape === 'start' ? 1 : 3, layer: 0, b: 0 })
+      continue
+    }
     const text = wrapLabel(node.label, horiz ? FLOW_MAX.room - 6 : FLOW_MAX.room)
     if (text.length > FLOW_MAX.lines) return undefined
     const tw = Math.max(1, ...text.map(cells))
@@ -1192,8 +1263,11 @@ const cardFlow = (body: string[]): Card['lines'] | undefined => {
     const turns = new Map<number, number>()
     for (const p of l) if (us.some(x => x.p === p && mid(x.p) !== mid(x.q))) turns.set(p, turns.size)
     tracks[r] = turns
-    const labels = us.map(x => cells(labelOf(x))).filter(w => w > 0)
-    const room = Math.max(0, ...labels)
+    // Labels on one row (arrows into one place) go side by side, a space between.
+    const byRow = new Map<number, number[]>()
+    for (const x of us) if (labelOf(x) !== '') byRow.set(mid(x.q), [...(byRow.get(mid(x.q)) ?? []), cells(labelOf(x))])
+    const labels = [...byRow.values()]
+    const room = Math.max(0, ...labels.map(ws => ws.reduce((sum, w) => sum + w + 1, -1)))
     size[r] = horiz
       ? (labels.length > 0 ? turns.size + room + 3 : Math.max(4, turns.size + 3))
       : Math.max(2, turns.size + 1) + (labels.length > 0 ? 1 : 0)
@@ -1253,7 +1327,11 @@ const cardFlow = (body: string[]): Card['lines'] | undefined => {
     const [x0, y0] = xy(where(i), items[i]!.b)
     const bx = flow.dir === 'RL' ? W - x0 - it.w : x0
     const by = fy(flow.dir === 'BT' ? y0 + it.h : y0) // fy turns a point, a box turns by its far edge
-    shapes.push(['p', boxShape(it.shape, bx, by, it.w, it.h), NODE, 1.3])
+    if (it.shape === 'start') shapes.push(['d', bx + it.w / 2, by + it.h / 2, 8, EDGE])
+    else if (it.shape === 'end') {
+      const [mx, my] = [bx + it.w / 2, by + it.h / 2]
+      shapes.push(['p', Array.from({ length: 33 }, (_, q) => [mx + 1.98 * Math.cos((q * Math.PI) / 16), my + Math.sin((q * Math.PI) / 16)]), EDGE, 1.3], ['d', mx, my, 10, EDGE])
+    } else shapes.push(['p', boxShape(it.shape, bx, by, it.w, it.h), NODE, 1.3])
     it.text.forEach((text, s) => put(Math.round(by + 1 + s), bx + Math.floor((it.w - cells(text)) / 2), text))
   })
   fit(H + top)
@@ -1452,7 +1530,15 @@ const cardSeq = (body: string[]): Card['lines'] | undefined => {
 const cardMermaid = (body: string[]): Card['lines'] | undefined => {
   const kind = /^[\w-]+/.exec(body.map(line => line.trim()).find(line => line !== '' && !line.startsWith('%%')) ?? '')?.[0].toLowerCase()
 
-  return kind === 'sequencediagram' ? cardSeq(body) : kind === 'flowchart' || kind === 'graph' ? cardFlow(body) : undefined
+  if (kind === 'sequencediagram') return cardSeq(body)
+  if (kind === 'flowchart' || kind === 'graph') return cardFlow(body)
+  if (kind === 'statediagram' || kind === 'statediagram-v2') {
+    const flow = parseState(body)
+
+    return flow === undefined ? undefined : drawFlow(flow)
+  }
+
+  return undefined
 }
 
 // The card's lines. `rendered` reads the markdown (see `cardBlock` and `inlineChars`); not rendered, every character is drawn as

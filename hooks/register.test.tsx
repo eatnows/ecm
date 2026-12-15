@@ -2210,6 +2210,88 @@ test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, lif
   expect(isCode(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
 })
 
+test('/ecm copy card rendered: a mermaid state diagram is drawn as rounded boxes, a start dot and an end ring; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const boxes = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 0).map(s => s[1] as number[][])
+  const span = (ps: number[][], axis: 0 | 1) => [Math.min(...ps.map(q => q[axis]!)), Math.max(...ps.map(q => q[axis]!))] as const
+
+  // A rounded box for each state, a dot for the start and a ringed dot for the end ([*] on the left and on the right of an arrow), an
+  // arrow with a head for each transition, its label over it; the words are the card's characters, Hangul two cells wide.
+  const lines = await linesOf(block('stateDiagram-v2', '[*] --> 대기', '대기 --> 실행 : 시작', '실행 --> 대기 : 멈춤', '실행 --> [*]'))
+  expect(isDrawn(lines)).toBe(true)
+  expect(boxes(lines).length).toBe(2)
+  expect(boxes(lines).every(ps => ps.length > 5)).toBe(true) // rounded
+  expect(shapesOf(lines).filter(s => s[0] === 'd').length).toBe(2) // the start, and the dot in the end ring
+  expect(shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 9 && (s[1] as number[][]).length === 33).length).toBe(1) // the ring
+  expect(shapesOf(lines).filter(s => s[0] === 'f').length).toBe(4)
+  expect(text(lines)).toContain('대기')
+  expect(text(lines)).toContain('시작')
+  expect(text(lines)).toContain('멈춤')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '대').every(c => c[2] === 2)).toBe(true)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // Down by default, the start above the first state and the end under the last.
+  const [dot] = shapesOf(lines).filter(s => s[0] === 'd')
+  expect(dot![2]).toBeLessThan(span(boxes(lines)[0]!, 1)[0])
+  const ring = shapesOf(lines).find(s => s[0] === 'p' && (s[1] as number[][]).length === 33)![1] as number[][]
+  expect(span(ring, 1)[0]).toBeGreaterThan(span(boxes(lines)[1]!, 1)[1])
+  // `direction LR` (and RL, BT) turn it; `stateDiagram` and the case of the words are the same.
+  const lr = await linesOf(block('StateDiagram', 'direction LR', '[*] --> A', 'A --> B', 'B --> [*]'))
+  expect(isDrawn(lr)).toBe(true)
+  expect(span(boxes(lr)[0]!, 0)[1]).toBeLessThan(span(boxes(lr)[1]!, 0)[0])
+  expect(span(boxes(lr)[0]!, 1)).toEqual(span(boxes(lr)[1]!, 1)) // one row of them
+  // A name of its own and a text; a state with only a text or only a name; a repeated arrow once.
+  const named = await linesOf(block('stateDiagram-v2', 'state "Waiting for input" as Wait', 'Idle : 쉬는 중', 'Idle --> Wait', 'Idle --> Wait', 'Lone'))
+  expect(isDrawn(named)).toBe(true)
+  expect(boxes(named).length).toBe(3)
+  expect(shapesOf(named).filter(s => s[0] === 'f').length).toBe(1)
+  expect(text(named)).toContain('Waitingforinput')
+  expect(text(named)).toContain('쉬는중')
+  expect(text(named)).not.toContain('Idle')
+  expect(text(named)).toContain('Lone')
+  // Two arrows between two states, both labelled, in a row: the labels do not run into the boxes.
+  const pair = await linesOf(block('stateDiagram', 'direction LR', 'Still --> Moving : push', 'Moving --> Still : stop'))
+  expect(isDrawn(pair)).toBe(true)
+  expect(span(boxes(pair)[1]!, 0)[0] - span(boxes(pair)[0]!, 0)[1]).toBeGreaterThanOrEqual(9 + 2) // `push stop` between the boxes
+  expect(text(pair)).toContain('push')
+  expect(text(pair)).toContain('stop')
+
+  // What is not drawn stays code, as written: a state with states in it, fork, choice and join, concurrency, notes, styles, classes,
+  // clicks, a text on two lines, an arrow from a state to itself, a wrong word, nothing in it, no arrow, an arrow with no end.
+  const bad = [
+    block('stateDiagram-v2', 'state Outer {', '[*] --> In', 'In --> [*]', '}', '[*] --> Outer'),
+    block('stateDiagram-v2', 'state f <<fork>>', '[*] --> f', 'f --> A', 'f --> B'),
+    block('stateDiagram-v2', 'state c <<choice>>', 'A --> c', 'c --> B'),
+    block('stateDiagram-v2', 'state j <<join>>', 'A --> j'),
+    block('stateDiagram-v2', 'A --> B', '--', 'C --> D'),
+    block('stateDiagram-v2', 'A --> B', 'note right of A : x'),
+    block('stateDiagram-v2', 'A --> B', 'note left of A', 'a long one', 'end note'),
+    block('stateDiagram-v2', 'A --> B', 'style A fill:#f00'),
+    block('stateDiagram-v2', 'classDef red fill:#f00', 'A --> B', 'class A red'),
+    block('stateDiagram-v2', 'A --> B', 'click A call f()'),
+    block('stateDiagram-v2', 'A : one', 'A : two', 'A --> B'),
+    block('stateDiagram-v2', 'A --> A'),
+    block('stateDiagram-v2', 'A --> B :'),
+    block('stateDiagram-v2', 'A --> '),
+    block('stateDiagram-v2', 'A -> B'),
+    block('stateDiagram-v2', 'direction XX', 'A --> B'),
+    block('stateDiagram-v2', 'hide empty description', 'A --> B'),
+    block('stateDiagram-v3', 'A --> B'),
+    block('stateDiagram-v2', 'A : 1<br>2<br>3<br>4<br>5', 'A --> B'),
+    block('stateDiagram-v2', ...Array.from({ length: 25 }, (_, i) => `S${i} --> S${i + 1}`)),
+    block('stateDiagram-v2', ...Array.from({ length: 9 }, (_, i) => `State${i}`).map((id, i, all) => (i === 0 ? '' : `${all[i - 1]} --> ${id} : 긴 이름의 전이`)).filter(l => l !== ''), 'direction LR'), // wider than the card
+    block('stateDiagram-v2'),
+    block('stateDiagram-v2', 'A'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[2]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['stateDiagram-v2', 'statec<<choice>>', 'A-->c', 'c-->B'])
+  // Flowcharts and sequence diagrams are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  expect(isDrawn(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('stateDiagram-v2', 'A --> B')))).toBe(true)
+})
+
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
 // (no toast) and its render hooks are never heard: the engine's own rows stay as they are. In a terminal session the same
 // rows are drawn as ever, and a terminal session with an app attached draws for the terminal only.
