@@ -1942,3 +1942,150 @@ test('/ecm copy card rendered: a chart block is drawn as a chart; an invalid one
   expect(files.get('/tmp/ecm-c/card.js')).toContain('const chart = (shapes, r)')
   expect((await linesOf('```js\nconst chart = 1\n```\n```chartx\ntype: bar\n```')).every(l => l.chart === undefined && l.code)).toBe(true)
 })
+
+// A ```mermaid block that is a flowchart is drawn by the script as boxes and arrows: the shapes ride on the first line of the block
+// ('p' a closed outline or a line, 'f' an arrowhead, 'l' a dash), the words are characters of the card. Anything else is drawn as
+// code, as written, as is any block in raw mode.
+test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows; anything else, or raw, as code', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const files = new Map<string, string>()
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-c\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as never }))
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('fs.remove', () => ({ value: undefined }))
+  read(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  type Shape = (string | number | number[][])[]
+  type Line = { cs: [string, number, number, number?][]; code: boolean; chart?: Shape[]; pad?: true }
+  const linesOf = async (text: string) => {
+    w.rows = [{ role: 'assistant', text, toolUses: [] }]
+    await runEcm($, 'copy card')
+
+    return JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines as Line[]
+  }
+  const block = (...body: string[]) => '```mermaid\n' + body.join('\n') + '\n```'
+  const text = (lines: Line[]) => lines.map(l => l.cs.map(c => c[0]).join('')).join('|')
+  const shapesOf = (lines: Line[]) => lines.find(l => l.chart !== undefined)?.chart ?? []
+  const isDrawn = (lines: Line[]) => lines.some(l => l.chart !== undefined) && lines.every(l => !l.code)
+  const isCode = (lines: Line[]) => lines.every(l => l.chart === undefined && l.code)
+  // The boxes (outlines in the first colour, in the order of the nodes) as [left, top, right, bottom] in cells; the arrows' lines and heads.
+  const boxes = (lines: Line[]) =>
+    shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 0).map(s => {
+      const xs = (s[1] as number[][]).map(p => p[0]!)
+      const ys = (s[1] as number[][]).map(p => p[1]!)
+
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as const
+    })
+  const arrows = (lines: Line[]) => shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 9)
+  const heads = (lines: Line[]) => shapesOf(lines).filter(s => s[0] === 'f')
+
+  // Shapes and words: a box a node, an arrow a line and a head; the words are characters of the card, Hangul two cells wide; the
+  // shapes ride on the first line and the rest is padded, a blank line after; every character is inside the card's width.
+  const td = await linesOf(block('flowchart TD', 'A[주문 접수] -->|결제 완료| B{재고?}', 'B -->|있음| C(포장)', 'B ==> D((배송))', 'C --- D'))
+  expect(isDrawn(td)).toBe(true)
+  expect(boxes(td).length).toBe(4)
+  expect(arrows(td).length).toBe(4)
+  expect(heads(td).length).toBe(3) // `---` has no head
+  expect(arrows(td).filter(s => s[3] === 2.6).length).toBe(1) // `==>` is thick
+  expect(td.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(td[0]!.pad).toBeUndefined()
+  expect(td[td.length - 1]).toMatchObject({ cs: [], pad: true })
+  expect(text(td)).toContain('주문접수')
+  expect(text(td)).toContain('결제완료')
+  expect(text(td)).toContain('재고?')
+  expect(td.flatMap(l => l.cs).filter(c => c[0] === '주').every(c => c[2] === 2)).toBe(true)
+  expect(td.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // A box is as wide as its words need: a text of 4 cells in a plain box is 8 cells wide, its lines 7 cells apart.
+  const small = boxes(await linesOf(block('flowchart TD', 'A[한글]')))
+  expect(small.length).toBe(1)
+  expect(small[0]![2] - small[0]![0]).toBe(7)
+  expect(small[0]![3] - small[0]![1]).toBe(2)
+  // Dotted arrows are dashes ('l'), the rest one polyline; the arrow keys and the layer of a node.
+  const dotted = shapesOf(await linesOf(block('graph LR', 'A -.-> B', 'B -.- C')))
+  expect(dotted.filter(s => s[0] === 'l').length).toBeGreaterThan(4)
+  expect(dotted.filter(s => s[0] === 'f').length).toBe(1)
+
+  // Direction: TD down, LR right, BT up, RL left; `graph` and `flowchart` and the case of the words are the same; none is TB.
+  const left = (...body: string[]) => linesOf(block(...body)).then(boxes)
+  const down = await left('flowchart TD', 'A --> B --> C')
+  expect(down[0]![1]).toBeLessThan(down[1]![1])
+  expect(down[1]![1]).toBeLessThan(down[2]![1])
+  expect(await left('graph tb', 'A --> B --> C')).toEqual(down)
+  expect(await left('graph', 'A --> B --> C')).toEqual(down)
+  const right = await left('flowchart LR', 'A --> B --> C')
+  expect(right[0]![0]).toBeLessThan(right[1]![0])
+  expect(right[1]![0]).toBeLessThan(right[2]![0])
+  const up = await left('flowchart BT', 'A --> B --> C')
+  expect(up[0]![1]).toBeGreaterThan(up[1]![1])
+  expect(up[1]![1]).toBeGreaterThan(up[2]![1])
+  const rl = await left('flowchart RL', 'A --> B --> C')
+  expect(rl[0]![0]).toBeGreaterThan(rl[1]![0])
+  expect(rl[1]![0]).toBeGreaterThan(rl[2]![0])
+  // A fork puts the two on one layer side by side; two statements on a line, a comment and a node defined twice (the last shape wins).
+  const fork = await left('flowchart TD', 'A --> B; A --> C', '%% a comment', 'B[Bee]')
+  expect(fork.length).toBe(3)
+  expect(fork[1]![1]).toBe(fork[2]![1])
+  expect(fork[1]![2]).toBeLessThan(fork[2]![0])
+  // A loop (an arrow back) and an arrow over layers are drawn, with their heads; two arrows between a pair share a line.
+  const loop = await linesOf(block('flowchart TD', 'A --> B --> C', 'C --> A', 'A --> C'))
+  expect(isDrawn(loop)).toBe(true)
+  expect(boxes(loop).length).toBe(3)
+  expect(heads(loop).length).toBe(4)
+  expect(isDrawn(await linesOf(block('flowchart LR', 'A --> B', 'B --> A')))).toBe(true)
+  // A long label is wrapped in its box, a box with several lines is taller.
+  const wrapped = await linesOf(block('flowchart TD', 'A["a long label that goes on and on<br>and has a break"]'))
+  expect(isDrawn(wrapped)).toBe(true)
+  expect(boxes(wrapped)[0]![3] - boxes(wrapped)[0]![1]).toBeGreaterThanOrEqual(3)
+  // Tilde fences and the case of the info string work as for a chart; a node may be named in Hangul.
+  expect(isDrawn(await linesOf('~~~Mermaid\nflowchart TD\n가 --> 나\n~~~'))).toBe(true)
+  // A card of text, a chart and a flowchart draws all three.
+  const mixed = await linesOf('# 제목\n\n' + block('flowchart TD', 'A --> B') + '\n\n```chart\ntype: bar\na: 1\n```\n\nend')
+  expect(mixed.filter(l => l.chart !== undefined).length).toBe(2)
+  expect(text(mixed)).toContain('제목')
+  expect(text(mixed)).toContain('end')
+
+  // Not a flowchart this draws: the block is code, as written (the fence lines left out), like any block.
+  const bad = [
+    block('sequenceDiagram', 'A->>B: hi'), // another diagram
+    block('flowchart TD', 'subgraph one', 'A --> B', 'end'), // a subgraph
+    block('flowchart TD', 'A --> B', 'style A fill:#f00'), // a style
+    block('flowchart TD', 'A --> B', 'classDef x fill:#f00'),
+    block('flowchart TD', 'A --> B', 'click A call'),
+    block('flowchart TD', 'direction LR', 'A --> B'),
+    block('flowchart XY', 'A --> B'), // not a direction
+    block('flowchart TD', 'A -- text --> B'), // text in the arrow
+    block('flowchart TD', 'A --> B & C'), // several at once
+    block('flowchart TD', 'A <--> B'), // an arrow that is not one of the six
+    block('flowchart TD', 'A --o B'),
+    block('flowchart TD', 'A ----> B'),
+    block('flowchart TD', 'A([stadium]) --> B'), // a shape that is not one of the four
+    block('flowchart TD', 'A[(db)] --> B'),
+    block('flowchart TD', 'A[[sub]] --> B'),
+    block('flowchart TD', 'A{{hex}} --> B'),
+    block('flowchart TD', 'A>flag] --> B'),
+    block('flowchart TD', 'A:::cls --> B'),
+    block('flowchart TD', 'A --> A'), // a node to itself
+    block('flowchart TD', 'A -->'), // an arrow to nothing
+    block('flowchart TD', 'A[unclosed --> B'),
+    block('flowchart TD', 'A -->|| B'), // an empty label
+    block('flowchart TD', 'A[] --> B'),
+    block('flowchart TD'), // nothing in it
+    block('flowchart TD', 'A[1<br>2<br>3<br>4<br>5] --> B'), // more than four lines
+    block('flowchart TD', ...Array.from({ length: 25 }, (_, i) => `N${i} --> N${i + 1}`)), // more than 24 nodes
+    block('flowchart LR', Array.from({ length: 9 }, (_, i) => `N${i}[노드 이름 ${i}번]`).join(' --> ')), // wider than the card
+    block('flowchart TD', ...Array.from({ length: 12 }, (_, i) => `R --> L${i}[아주 긴 이름의 노드 ${i}번째 상자]`)), // wider than the card, down
+  ]
+  for (const one of bad) expect(isCode(await linesOf(one))).toBe(true)
+  expect((await linesOf(bad[1]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['flowchartTD', 'subgraphone', 'A-->B', 'end'])
+  // Raw draws it as code; not a mermaid block is as ever; the script knows how to draw lines, heads and dashes.
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card rendered')
+  expect(files.get('/tmp/ecm-c/card.js')).toContain("k === 'f'")
+  expect(isCode(await linesOf('```js\nflowchart TD\nA --> B\n```\n```mermaidx\nflowchart TD\nA --> B\n```'))).toBe(true)
+})

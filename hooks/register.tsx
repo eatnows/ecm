@@ -708,14 +708,9 @@ const clip = (text: string, room: number) => {
   return out + '…'
 }
 
-// The lines of the card for a chart (see `Chart`), or undefined when it does not fit the card.
-const cardChart = (body: string[]): Card['lines'] | undefined => {
-  const chart = parseChart(body)
-  if (chart === undefined) return undefined
-  const { kind, names, labels, raw } = chart
-  const vals = raw.map(row => row.map(Number))
-  const ns = names.length
-  const all = vals.flat()
+// What a drawing on the grid (a chart, a flowchart) is made of: characters put at a row and column of the card, and shapes in cells
+// (see `Shape`). `finish` gives the card's lines: the shapes ride on the first, the others are padded, a blank line after.
+const canvas = () => {
   const out: CardChar[][] = []
   const shapes: Shape[] = []
   const put = (row: number, col: number, text: string, st = 0) => {
@@ -731,12 +726,30 @@ const cardChart = (body: string[]): Card['lines'] | undefined => {
   const fit = (rows: number) => {
     while (out.length < rows) out.push([])
   }
-  const center = (row: number, middle: number, text: string, st = 0) => put(row, Math.max(0, Math.round(middle - cells(text) / 2)), text, st)
-  // A value written over the lines of the chart: on a patch of the card's colour, so that a gridline does not strike it out.
+  // A word written over the lines of the drawing: on a patch of the card's colour, so that a line does not strike it out.
   const tag = (row: number, col: number, text: string) => {
     shapes.push(['r', col - 0.15, row + 0.18, cells(text) + 0.3, 0.64, 10])
     put(row, col, text)
   }
+  const finish = (): Card['lines'] => {
+    out.push([])
+
+    return out.map((cs, r) => ({ cs, code: false, ...(r === 0 ? { chart: shapes } : { pad: true as const }) }))
+  }
+
+  return { shapes, put, fit, tag, finish }
+}
+
+// The lines of the card for a chart (see `Chart`), or undefined when it does not fit the card.
+const cardChart = (body: string[]): Card['lines'] | undefined => {
+  const chart = parseChart(body)
+  if (chart === undefined) return undefined
+  const { kind, names, labels, raw } = chart
+  const vals = raw.map(row => row.map(Number))
+  const ns = names.length
+  const all = vals.flat()
+  const { shapes, put, fit, tag, finish } = canvas()
+  const center = (row: number, middle: number, text: string, st = 0) => put(row, Math.max(0, Math.round(middle - cells(text) / 2)), text, st)
   const tagAt = (row: number, middle: number, text: string) => tag(row, Math.max(0, Math.round(middle - cells(text) / 2)), text)
 
   // The title (with the unit) and, for several series, the legend.
@@ -860,9 +873,375 @@ const cardChart = (body: string[]): Card['lines'] | undefined => {
     shapes.push(['l', left - 0.2, y(0), CARD_COLS - 1, y(0), 9, 1.5])
     fit(labelRow + 1)
   }
-  out.push([])
 
-  return out.map((cs, r) => ({ cs, code: false, ...(r === 0 ? { chart: shapes } : { pad: true as const }) }))
+  return finish()
+}
+
+// A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
+// LR, RL or BT; TB when left out), drawn as boxes and arrows. mermaid itself is not used: this reads the small part of its syntax below.
+//
+//   ```mermaid
+//   flowchart LR
+//   A[Start] --> B{Ready?}        A[box]  A(rounded)  A{diamond}  A((circle)); "quoted text" and <br> are read
+//   B -->|yes| C(Go) --> D        a chain on a line; -->|label| puts a label on the arrow
+//   B -.->|no| A                  arrows: -->  ---  -.->  -.-  ==>  ===   (solid, dotted, thick; with or without a head)
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (subgraph, style, classDef, click, `&`, `-- text -->`, other shapes
+// and arrows, an edge from a node to itself, other diagrams such as sequenceDiagram, more than 24 nodes or 40 arrows, a label of more
+// than four lines, a chart that does not fit the card's width). The layout is plain layers: a node's layer is its longest path from a
+// start (an arrow that closes a loop points back), the order in a layer is swept to cut crossings, and an arrow leaves a node's middle,
+// runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
+// characters of the card.
+type FlowShape = 'rect' | 'round' | 'diamond' | 'circle'
+type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean }
+type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape }[]; edges: FlowEdge[] }
+const FLOW_SHAPES: Record<string, [FlowShape, string]> = { '((': ['circle', '))'], '(': ['round', ')'], '[': ['rect', ']'], '{': ['diamond', '}'] }
+const FLOW_ARROWS: Record<string, [FlowEdge['line'], boolean]> = {
+  '-->': ['solid', true], '---': ['solid', false], '-.->': ['dotted', true], '-.-': ['dotted', false], '==>': ['thick', true], '===': ['thick', false],
+}
+const FLOW_WORDS = new Set(['subgraph', 'end', 'style', 'classDef', 'class', 'click', 'linkStyle', 'direction'])
+const FLOW_MAX = { nodes: 24, edges: 40, lines: 4, room: 18, rows: 120 }
+
+const parseFlow = (body: string[]): Flow | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  const head = /^(?:flowchart|graph)(?:\s+(TD|TB|LR|RL|BT))?\s*;?$/i.exec(src[0] ?? '')
+  if (head === null) return undefined
+  const dir = (head[1] ?? 'TB').toUpperCase().replace('TD', 'TB') as Flow['dir']
+  const nodes = new Map<string, Flow['nodes'][number]>()
+  const edges: FlowEdge[] = []
+  const words = (text: string) => text.trim().replace(/<br\s*\/?>/gi, '\n').trim()
+
+  // A node at the start of `s` (and its shape and text when it has them); gives its id and what follows.
+  const readNode = (s: string): [string, string] | undefined => {
+    const m = /^[\p{L}\p{N}_]+/u.exec(s)
+    if (m === null || FLOW_WORDS.has(m[0])) return undefined
+    const id = m[0]
+    let rest = s.slice(id.length)
+    let shape: FlowShape | undefined
+    let label = ''
+    const open = /^(?:\(\(|\(|\[|\{)/.exec(rest)
+    if (open !== null) {
+      const [kind, close] = FLOW_SHAPES[open[0]]!
+      rest = rest.slice(open[0].length)
+      const quoted = rest.startsWith('"')
+      const end = quoted ? rest.indexOf('"', 1) : rest.indexOf(close)
+      if (end < 0) return undefined
+      label = words(rest.slice(quoted ? 1 : 0, end))
+      rest = rest.slice(quoted ? end + 1 : end)
+      if (!rest.startsWith(close) || label === '') return undefined
+      rest = rest.slice(close.length)
+      // [[x]] [(x)] ([x]) {{x}} [/x/] and the like are shapes this does not draw.
+      if (!quoted && /^[[({/\\]/.test(label)) return undefined
+      shape = kind
+    }
+    const known = nodes.get(id)
+    if (known === undefined) nodes.set(id, { id, label: shape === undefined ? id : label, shape: shape ?? 'rect' })
+    else if (shape !== undefined) Object.assign(known, { label, shape })
+
+    return [id, rest]
+  }
+
+  for (const line of src.slice(1)) {
+    for (const statement of line.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
+      let at = readNode(statement.trim())
+      if (at === undefined) return undefined
+      let rest = at[1].trim()
+      while (rest !== '') {
+        const arrow = /^(?:-->|---|-\.->|-\.-|==>|===)/.exec(rest)
+        if (arrow === null) return undefined
+        rest = rest.slice(arrow[0].length).trimStart()
+        let label = ''
+        if (rest.startsWith('|')) {
+          const end = rest.indexOf('|', 1)
+          if (end < 0) return undefined
+          label = words(rest.slice(1, end).trim().replace(/^"(.*)"$/s, '$1'))
+          if (label === '') return undefined
+          rest = rest.slice(end + 1).trimStart()
+        }
+        const next = readNode(rest)
+        if (next === undefined || next[0] === at[0]) return undefined
+        const [lineStyle, hasHead] = FLOW_ARROWS[arrow[0]]!
+        const edge = { from: at[0], to: next[0], label, line: lineStyle, arrow: hasHead }
+        if (!edges.some(e => JSON.stringify(e) === JSON.stringify(edge))) edges.push(edge)
+        at = next
+        rest = next[1].trim()
+      }
+    }
+  }
+  if (nodes.size === 0 || nodes.size > FLOW_MAX.nodes || edges.length > FLOW_MAX.edges) return undefined
+
+  return { dir, nodes: [...nodes.values()], edges }
+}
+
+// A label cut into lines of at most `room` cells: at its own line breaks, at spaces, and inside a word that is longer.
+const wrapLabel = (label: string, room: number) =>
+  label.split('\n').flatMap(paragraph => {
+    const out: string[] = []
+    let cur = ''
+    for (const word of paragraph.split(/\s+/).filter(w => w !== '')) {
+      let rest = word
+      while (cells(rest) > room) {
+        let head = ''
+        for (const ch of Array.from(rest)) {
+          if (cells(head + ch) > room) break
+          head += ch
+        }
+        if (cur !== '') out.push(cur)
+        out.push(head)
+        cur = ''
+        rest = rest.slice(head.length)
+      }
+      if (rest === '') continue
+      if (cur === '') cur = rest
+      else if (cells(`${cur} ${rest}`) <= room) cur += ` ${rest}`
+      else {
+        out.push(cur)
+        cur = rest
+      }
+    }
+    if (cur !== '' || out.length === 0) out.push(cur)
+
+    return out
+  })
+
+// An item of the layout: a node (the first ones, as the block lists them) or the point where a long arrow passes a layer. Its box is
+// `w` by `h` cells, `b` its place across the layers.
+type FlowItem = { text: string[]; shape: FlowShape; w: number; h: number; layer: number; b: number }
+
+// The lines of the card for a flowchart (see `Flow`), or undefined when it is not one this draws or does not fit the card.
+const cardFlow = (body: string[]): Card['lines'] | undefined => {
+  const flow = parseFlow(body)
+  if (flow === undefined) return undefined
+  const horiz = flow.dir === 'LR' || flow.dir === 'RL'
+  const n = flow.nodes.length
+  const index = new Map(flow.nodes.map((node, i) => [node.id, i]))
+
+  // The boxes. A diamond and a circle are wider than their text so that the text sits inside the slanted or curved lines.
+  const items: FlowItem[] = []
+  for (const node of flow.nodes) {
+    const text = wrapLabel(node.label, horiz ? FLOW_MAX.room - 6 : FLOW_MAX.room)
+    if (text.length > FLOW_MAX.lines) return undefined
+    const tw = Math.max(1, ...text.map(cells))
+    const h = text.length + 2
+    const half = (h - 1) / 2
+    const d = text.length / 2 - 0.1
+    const w =
+      node.shape === 'diamond' ? Math.ceil((tw + 1) / (1 - d / half)) + 1
+      : node.shape === 'circle' ? Math.ceil((tw + 1.5) / Math.sqrt(1 - (d / half) ** 2)) + 1
+      : tw + 4
+    // A column chart's boxes and lines sit on whole cells, so that two lines meet without a step: every width is even.
+    items.push({ text, shape: node.shape, w: horiz ? w : w + (w % 2), h, layer: 0, b: 0 })
+  }
+
+  // Layers: an arrow that closes a loop (found by a walk from the first node on) is turned round for the layout; a node's layer is the
+  // longest way to it.
+  const raw = flow.edges.map(e => ({ ...e, u: index.get(e.from)!, v: index.get(e.to)! }))
+  const seen: number[] = Array(n).fill(0)
+  const back = new Set<number>()
+  const walk = (u: number) => {
+    seen[u] = 1
+    raw.forEach((e, k) => {
+      if (e.u !== u) return
+      if (seen[e.v] === 1) back.add(k)
+      else if (seen[e.v] === 0) walk(e.v)
+    })
+    seen[u] = 2
+  }
+  for (let i = 0; i < n; i++) if (seen[i] === 0) walk(i)
+  const le = raw.map((e, k) => (back.has(k) ? { ...e, u: e.v, v: e.u, rev: true } : { ...e, rev: false }))
+  const rank: number[] = Array(n).fill(-1)
+  const depth = (v: number): number => (rank[v]! >= 0 ? rank[v]! : (rank[v] = Math.max(0, ...le.filter(e => e.v === v).map(e => depth(e.u) + 1))))
+  for (let i = 0; i < n; i++) items[i]!.layer = depth(i)
+  // An arrow over several layers has a point in each layer it passes, so that nothing else is placed on its line.
+  const chains = le.map(e => {
+    const chain = [e.u]
+    for (let r = rank[e.u]! + 1; r < rank[e.v]!; r++) chain.push(items.push({ text: [], shape: 'rect', w: horiz ? 1 : 2, h: 1, layer: r, b: 0 }) - 1)
+    chain.push(e.v)
+
+    return chain
+  })
+  const units = chains.flatMap((chain, k) => chain.slice(1).map((q, j) => ({ p: chain[j]!, q, k })))
+  const last = Math.max(...items.map(it => it.layer))
+  const layers = Array.from({ length: last + 1 }, (_, r) => items.flatMap((it, i) => (it.layer === r ? [i] : [])))
+  const above = (i: number) => units.filter(x => x.q === i).map(x => x.p)
+  const below = (i: number) => units.filter(x => x.p === i).map(x => x.q)
+
+  // The order in a layer: each item moves toward the middle of its neighbours in the layer before (then after), a few times over.
+  const pos = new Map<number, number>()
+  const sweep = (r: number, neighbours: (i: number) => number[]) => {
+    layers.forEach(l => l.forEach((i, k) => pos.set(i, k)))
+    layers[r] = layers[r]!
+      .map(i => {
+        const ns = neighbours(i)
+
+        return [i, ns.length === 0 ? pos.get(i)! : ns.reduce((sum, x) => sum + pos.get(x)!, 0) / ns.length] as const
+      })
+      .sort((x, y) => x[1] - y[1])
+      .map(x => x[0])
+  }
+  for (let round = 0; round < 4; round++) {
+    for (let r = 1; r <= last; r++) sweep(r, above)
+    for (let r = last - 1; r >= 0; r--) sweep(r, below)
+  }
+
+  // Places across the layers: packed, each layer centred, then each item pulled toward the middle of its neighbours without touching.
+  const across = (i: number) => (horiz ? items[i]!.h : items[i]!.w)
+  const along = (i: number) => (horiz ? items[i]!.w : items[i]!.h)
+  const apart = horiz ? 1 : 3
+  const mid = (i: number) => (horiz ? items[i]!.b + Math.floor(items[i]!.h / 2) + 0.5 : items[i]!.b + items[i]!.w / 2)
+  const extent = (l: number[]) => l.reduce((sum, i) => sum + across(i) + apart, -apart)
+  const widest = Math.max(...layers.map(extent))
+  for (const l of layers) {
+    let at = Math.floor((widest - extent(l)) / 2)
+    for (const i of l) {
+      items[i]!.b = at
+      at += across(i) + apart
+    }
+  }
+  const settle = (r: number, neighbours: (i: number) => number[]) => {
+    const l = layers[r]!
+    const want = l.map(i => {
+      const ns = neighbours(i)
+
+      return ns.length === 0 ? items[i]!.b : ns.reduce((sum, x) => sum + mid(x), 0) / ns.length - across(i) / 2
+    })
+    l.forEach((i, k) => {
+      const before = k === 0 ? -Infinity : items[l[k - 1]!]!.b + across(l[k - 1]!) + apart
+      items[i]!.b = Math.round(Math.max(want[k]!, before))
+    })
+    for (let k = l.length - 2; k >= 0; k--) items[l[k]!]!.b = Math.min(items[l[k]!]!.b, items[l[k + 1]!]!.b - apart - across(l[k]!))
+  }
+  for (let round = 0; round < 3; round++) {
+    for (let r = 1; r <= last; r++) settle(r, above)
+    for (let r = last - 1; r >= 0; r--) settle(r, below)
+  }
+  const low = Math.min(...items.map(it => it.b))
+  for (const it of items) it.b -= low
+  const spread = Math.max(...items.map((it, i) => it.b + across(i)))
+
+  // Along the layers: a band for each layer and, between two, a gap with a track for each item whose arrows turn there (those of one
+  // item share it) and, when an arrow has a label, room for it: a row in a column chart, as wide as the label in a row chart.
+  const band = layers.map(l => Math.max(1, ...l.filter(i => i < n).map(along)))
+  const labelOf = (x: { q: number; k: number }) => (x.q === chains[x.k]!.at(-1) ? clip(le[x.k]!.label.replace(/\n/g, ' '), 24) : '')
+  const start: number[] = []
+  const tops: number[] = []
+  const size: number[] = []
+  const tracks: Map<number, number>[] = []
+  let a = 0
+  layers.forEach((l, r) => {
+    start[r] = a
+    a += band[r]!
+    tops[r] = a
+    if (r === last) return
+    const us = units.filter(x => items[x.p]!.layer === r)
+    const turns = new Map<number, number>()
+    for (const p of l) if (us.some(x => x.p === p && mid(x.p) !== mid(x.q))) turns.set(p, turns.size)
+    tracks[r] = turns
+    const labels = us.map(x => cells(labelOf(x))).filter(w => w > 0)
+    const room = Math.max(0, ...labels)
+    size[r] = horiz
+      ? (labels.length > 0 ? turns.size + room + 3 : Math.max(4, turns.size + 3))
+      : Math.max(2, turns.size + 1) + (labels.length > 0 ? 1 : 0)
+    a += size[r]!
+  })
+  const W = horiz ? a : spread
+  const H = horiz ? spread : a
+  if (W > CARD_COLS || H > FLOW_MAX.rows) return undefined
+
+  // Everything in cells, then turned for RL and BT.
+  const top = 1
+  const xy = (p: number, q: number) => (horiz ? [p, q] : [q, p]) as [number, number]
+  const fx = (x: number) => (flow.dir === 'RL' ? W - x : x)
+  const fy = (y: number) => (flow.dir === 'BT' ? H - y : y) + top
+  const put2 = ([x, y]: [number, number]) => [fx(x), fy(y)]
+  const where = (i: number) => start[items[i]!.layer]! + Math.floor((band[items[i]!.layer]! - along(i)) / 2)
+  const { shapes, put, fit, tag, finish } = canvas()
+
+  const EDGE = 9
+  const NODE = 0
+  const labelled: { row: number; col: number; width: number }[] = []
+  const words: { row: number; col: number; text: string }[] = [] // written after every line, so that no line strikes a label out
+  chains.forEach((chain, k) => {
+    const e = le[k]!
+    const first = chain[0]!
+    const lastItem = chain.at(-1)!
+    const pts: [number, number][] = [[where(first) + along(first) - 0.5, mid(first)]]
+    chain.slice(1).forEach((q, j) => {
+      const p = chain[j]!
+      if (mid(p) === mid(q)) return
+      const g = items[p]!.layer
+      const t = tops[g]! + tracks[g]!.get(p)! + 0.5
+      pts.push([t, mid(p)], [t, mid(q)])
+    })
+    pts.push([where(lastItem) + 0.5, mid(lastItem)])
+    let line = pts.map(([p, q]) => put2(xy(p, q))).filter((pt, i, all) => i === 0 || pt[0] !== all[i - 1]![0] || pt[1] !== all[i - 1]![1])
+    if (e.rev) line = line.reverse()
+    // The head is a small triangle at the end; the line stops at its base.
+    const tip = line.at(-1)!
+    const from = line.at(-2)!
+    const dx = Math.sign(tip[0]! - from[0]!)
+    const dy = Math.sign(tip[1]! - from[1]!)
+    const len = dx !== 0 ? 0.9 : 0.55
+    if (e.arrow) {
+      line[line.length - 1] = [tip[0]! - dx * len, tip[1]! - dy * len]
+      shapes.push(['f', dx !== 0
+        ? [tip, [tip[0]! - dx * len, tip[1]! - 0.28], [tip[0]! - dx * len, tip[1]! + 0.28]]
+        : [tip, [tip[0]! - 0.45, tip[1]! - dy * len], [tip[0]! + 0.45, tip[1]! - dy * len]], EDGE])
+    }
+    const width = e.line === 'thick' ? 2.6 : 1.3
+    if (e.line === 'dotted') {
+      line.slice(1).forEach(([x2, y2], i) => {
+        const [x1, y1] = line[i]!
+        const length = Math.hypot(x2! - x1!, y2! - y1!)
+        const unit = y1 === y2 ? 0.6 : 0.3
+        for (let s = 0; s < length; s += 2 * unit) {
+          const f = (v: number) => v / length
+          shapes.push(['l', x1! + (x2! - x1!) * f(s), y1! + (y2! - y1!) * f(s), x1! + (x2! - x1!) * f(Math.min(s + unit, length)), y1! + (y2! - y1!) * f(Math.min(s + unit, length)), EDGE, width])
+        }
+      })
+    } else shapes.push(['p', line, EDGE, width])
+
+    // The label sits on the last stretch of the line, on a patch of the card's colour (and moves aside for one already there).
+    const text = labelOf(units.find(x => x.k === k && x.q === lastItem)!)
+    if (text === '') return
+    const g = items[chain.at(-2)!]!.layer
+    const w = cells(text)
+    const [cx, cy] = put2(xy(horiz ? tops[g]! + tracks[g]!.size + 1 + w / 2 : tops[g]! + size[g]! - 1.5, mid(lastItem)))
+    const row = Math.round(cy! - 0.5)
+    let col = Math.max(0, Math.min(CARD_COLS - w, Math.round(cx! - w / 2)))
+    while (labelled.some(l => l.row === row && col < l.col + l.width + 1 && l.col < col + w + 1) && col + w < CARD_COLS) col++
+    labelled.push({ row, col, width: w })
+    words.push({ row, col, text })
+  })
+  for (const { row, col, text } of words) tag(row, col, text)
+
+  // The boxes, and the words in them.
+  items.slice(0, n).forEach((it, i) => {
+    const [x0, y0] = xy(where(i), items[i]!.b)
+    const bx = flow.dir === 'RL' ? W - x0 - it.w : x0
+    const by = fy(flow.dir === 'BT' ? y0 + it.h : y0) // fy turns a point, a box turns by its far edge
+    const l = bx + 0.5
+    const r = bx + it.w - 0.5
+    const t = by + 0.5
+    const b = by + it.h - 0.5
+    const cx = (l + r) / 2
+    const cy = (t + b) / 2
+    let shape: number[][]
+    if (it.shape === 'diamond') shape = [[cx, t], [r, cy], [cx, b], [l, cy], [cx, t]]
+    else if (it.shape === 'circle') shape = Array.from({ length: 33 }, (_, s) => [cx + ((r - l) / 2) * Math.cos((s * Math.PI) / 16), cy + ((b - t) / 2) * Math.sin((s * Math.PI) / 16)])
+    else if (it.shape === 'round') {
+      const corner = (px: number, py: number, from: number) =>
+        Array.from({ length: 5 }, (_, s) => [px + Math.cos(((from + 22.5 * s) * Math.PI) / 180), py + 0.5 * Math.sin(((from + 22.5 * s) * Math.PI) / 180)])
+      shape = [...corner(r - 1, t + 0.5, -90), ...corner(r - 1, b - 0.5, 0), ...corner(l + 1, b - 0.5, 90), ...corner(l + 1, t + 0.5, 180)]
+      shape.push(shape[0]!)
+    } else shape = [[l, t], [r, t], [r, b], [l, b], [l, t]]
+    shapes.push(['p', shape, NODE, 1.3])
+    it.text.forEach((text, s) => put(Math.round(by + 1 + s), bx + Math.floor((it.w - cells(text)) / 2), text))
+  })
+  fit(H + top)
+
+  return finish()
 }
 
 // The card's lines. `rendered` reads the markdown (see `cardBlock` and `inlineChars`); not rendered, every character is drawn as
@@ -873,10 +1252,12 @@ const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card 
   const src = text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')
   for (let i = 0; i < src.length; i++) {
     const raw = src[i]!
-    if (rendered && !fenced && /^\s*(?:```|~~~)\s*chart\s*$/i.test(raw)) {
+    const drawing = rendered && !fenced ? /^\s*(?:```|~~~)\s*(chart|mermaid)\s*$/i.exec(raw) : null
+    if (drawing !== null) {
       let end = i + 1
       while (end < src.length && !/^\s*(?:```|~~~)/.test(src[end]!)) end++
-      const chart = cardChart(src.slice(i + 1, end))
+      const body = src.slice(i + 1, end)
+      const chart = drawing[1]!.toLowerCase() === 'chart' ? cardChart(body) : cardFlow(body)
       if (chart !== undefined) {
         rows.push(...chart)
         i = end

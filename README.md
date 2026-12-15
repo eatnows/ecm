@@ -269,6 +269,38 @@ A block that is not a valid chart (an unknown type, a value that is not a number
 negative value) is drawn as code, as written. `raw` mode draws every chart block as code too. The chart is drawn by the card's picture
 script, not by the terminal; in a reply on screen the block stays an ordinary code block.
 
+## Flowcharts in cards
+
+A fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` is drawn as boxes and arrows in a card
+(`/ecm copy card`, the ◫ icon; `rendered` mode, macOS). The mermaid library is not used: ecm reads the small part of the syntax below and
+draws it itself.
+
+````markdown
+```mermaid
+flowchart LR
+  A[Start] --> B{Ready?}
+  B -->|yes| C(Go) --> D((Done))
+  B -.->|no| A
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `flowchart TD` · `TB` · `LR` · `RL` · `BT` (or `graph …`) | The direction (top to bottom when left out). |
+| `A[box]` · `A(rounded)` · `A{diamond}` · `A((circle))` | A node. `"quoted text"` and `<br>` are read; a long label is wrapped (up to 4 lines). |
+| `-->` · `---` · `-.->` · `-.-` · `==>` · `===` | An arrow: solid, dotted or thick, with or without a head. |
+| `-->\|label\|` | A label on an arrow. |
+| `A --> B --> C` · `A --> B; B --> C` · `%% comment` | A chain on a line, several statements on a line, a comment. |
+
+The layout is plain layers: each node sits on the layer of its longest path from a start, an arrow back (a loop) points up, and an
+arrow leaves a node's middle and enters the next one's middle (so arrows into one node share the last stretch; a label of an arrow back
+sits at the line's far end). Hangul labels are two cells wide as everywhere.
+
+Anything else is drawn as code, as written: `subgraph`, `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
+(`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
+(`sequenceDiagram`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
+`raw` mode draws every `mermaid` block as code too.
+
 ## Known limits
 
 - The bar's ends and the thin lines: the 75% bar has no half-height block to end on at the middle of a row, where the
