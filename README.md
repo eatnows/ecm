@@ -362,6 +362,37 @@ Anything else is drawn as code, as written: a state with states in it (`state A 
 a diagram wider than the card. Two transitions between the same two states are drawn on one line (a head at each end, the two labels
 side by side).
 
+## Class diagrams in cards
+
+A `mermaid` block whose first line is `classDiagram` is drawn like a flowchart: a box for each class (its name, then its attributes, then
+its methods, with a line between the parts) and a line for each relation, with the mark at its end.
+
+````markdown
+```mermaid
+classDiagram
+  class Animal {
+    +String name
+    +eat() void
+  }
+  Animal <|-- Duck : extends
+  Pond o-- Duck
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `class A` · `class A { … }` · `A : +member` | A class, with its members (one with a `(` is a method, one without an attribute; up to 12, of up to 40 cells). A class is also made when a relation names it. |
+| `<\|--` `--\|>` · `*--` `--*` · `o--` `--o` · `<--` `-->` · `--` | Inheritance (hollow triangle), composition (filled diamond), aggregation (hollow diamond), association (open arrow), a link. |
+| `..` in place of `--` | The same, dotted (`<\|..` realization, `..>` dependency). |
+| `A <\|-- B : label` | A label on a relation. A relation has spaces round it. |
+| `direction LR` · `RL` · `TB` · `BT` | The direction (top to bottom when left out). |
+
+The class written first is above the one written second, as in mermaid, whatever the marks.
+
+Anything else is drawn as code, as written: a generic (`~T~`), an annotation (`<<interface>>`), `namespace`, `note`, `link`, `click`,
+`callback`, `style`, `classDef`, `cssClass`, `:::`, a number at the end of a relation (`"1" --> "*"`), other relations (`()--`), a relation
+from a class to itself, more than 24 classes or 40 relations, a diagram wider than the card.
+
 ## Known limits
 
 - The bar's ends and the thin lines: the 75% bar has no half-height block to end on at the middle of a row, where the

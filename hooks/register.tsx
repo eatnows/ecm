@@ -894,9 +894,12 @@ const cardChart = (body: string[]): Card['lines'] | undefined => {
 // runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
 // characters of the card.
 type BoxKind = 'rect' | 'round' | 'diamond' | 'circle'
-type FlowShape = BoxKind | 'start' | 'end' // start and end: the dot and the ringed dot of a state diagram, with no text
-type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean }
-type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape }[]; edges: FlowEdge[] }
+type FlowShape = BoxKind | 'start' | 'end' | 'class' // start and end: the dot and the ringed dot of a state diagram, with no text; class: a class diagram's box
+// What a class diagram puts at the end of a relation: a hollow triangle (inheritance), a hollow or filled diamond, an open arrow.
+type Mark = 'tri' | 'diamond' | 'diamondFill' | 'open'
+type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean; mark?: Mark; tail?: Mark }
+// A class has its attributes and then its methods under its name.
+type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape; members?: [string[], string[]] }[]; edges: FlowEdge[] }
 const FLOW_SHAPES: Record<string, [BoxKind, string]> = { '((': ['circle', '))'], '(': ['round', ')'], '[': ['rect', ']'], '{': ['diamond', '}'] }
 const FLOW_ARROWS: Record<string, [FlowEdge['line'], boolean]> = {
   '-->': ['solid', true], '---': ['solid', false], '-.->': ['dotted', true], '-.-': ['dotted', false], '==>': ['thick', true], '===': ['thick', false],
@@ -1020,6 +1023,24 @@ const arrowHead = (shapes: Shape[], line: number[][], color: number) => {
     : [tip, [tip[0]! - 0.45, tip[1]! - dy * len], [tip[0]! + 0.45, tip[1]! - dy * len]], color])
 }
 
+// A mark at the end of a line (the line stops at its base): the shapes are sized in pixels, so that they look alike along a row and down a column.
+const mark = (shapes: Shape[], line: number[][], kind: Mark, color: number) => {
+  const tip = line.at(-1)!
+  const from = line.at(-2)!
+  const dx = Math.sign(tip[0]! - from[0]!)
+  const dy = Math.sign(tip[1]! - from[1]!)
+  // The point `a` pixels back from the tip and `b` aside.
+  const at = (a: number, b: number) => (dx !== 0 ? [tip[0]! - (dx * a) / 9.6, tip[1]! + b / 19] : [tip[0]! + b / 9.6, tip[1]! - (dy * a) / 19])
+  if (kind === 'open') {
+    shapes.push(['p', [at(11, -5.5), tip, at(11, 5.5)], color, 1.3])
+
+    return
+  }
+  const outline = kind === 'tri' ? [tip, at(15, -7), at(15, 7), tip] : [tip, at(10, -6), at(20, 0), at(10, 6), tip]
+  line[line.length - 1] = at(kind === 'tri' ? 15 : 20, 0)
+  shapes.push(['f', outline, kind === 'diamondFill' ? color : 10], ['p', outline, color, 1.3])
+}
+
 // A line along points: solid, thick, or dotted (many short strokes).
 const stroke = (shapes: Shape[], line: number[][], style: FlowEdge['line'], color: number) => {
   const width = style === 'thick' ? 2.6 : 1.3
@@ -1121,9 +1142,85 @@ const parseState = (body: string[]): Flow | undefined => {
   return { dir, nodes: [...nodes.values()], edges }
 }
 
+// A class diagram: a fenced block whose first line is `classDiagram`, drawn as the flowchart is (the same layers, boxes and arrows): a
+// box for each class (its name, then its attributes, then its methods, as written) and a line for each relation.
+//
+//   ```mermaid
+//   classDiagram
+//   direction LR                       TB (the default), TD, LR, RL or BT
+//   class Animal {                     a class with its members; `class Duck` alone is a box with its name
+//     +String name                     a member with a ( is a method, one without an attribute
+//     +eat() void
+//   }
+//   Animal : +int age                  a member written on a line of its own
+//   Animal <|-- Duck : extends         relations, with spaces around them, and a label
+//   ```
+//
+// Relations: `<|--` `--|>` inheritance (a hollow triangle), `*--` `--*` composition (a filled diamond), `o--` `--o` aggregation (a hollow
+// diamond), `<--` `-->` association (an open arrow), `--` a link; with `..` instead of `--`, dotted (`<|..` realization, `..>` dependency). The
+// class written first is drawn above the one written second, as mermaid does.
+//
+// Anything else is not drawn: the block stays code, as written (a class written with `~` for a generic, `<<interface>>` and the like,
+// `namespace`, `note`, `link`, `click`, `callback`, `style`, `classDef`, `cssClass`, `:::`, a number (`"1"`) at an end of a relation, other
+// relations such as `()--`, a relation with no spaces round it, a class related to itself, a member of more than 40 cells, a class of more
+// than 12 members, more than 24 classes or 40 relations, a diagram wider than the card).
+const CLASS_ENDS: Record<string, Mark> = { '<|': 'tri', '|>': 'tri', '*': 'diamondFill', o: 'diamond', '<': 'open', '>': 'open' }
+const CLASS_MAX = { members: 12, cells: 40 }
+
+const parseClasses = (body: string[]): Flow | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^classDiagram(?:-v2)?$/i.test(src[0] ?? '')) return undefined
+  let dir: Flow['dir'] = 'TB'
+  const nodes = new Map<string, Flow['nodes'][number]>()
+  const edges: FlowEdge[] = []
+  const ID = '([\\p{L}\\p{N}_]+)'
+  const klass = (id: string) => {
+    if (!nodes.has(id)) nodes.set(id, { id, label: id, shape: 'class', members: [[], []] })
+
+    return nodes.get(id)!
+  }
+  const member = (id: string, text: string) => {
+    const t = text.trim()
+    if (t === '' || t.startsWith('<<') || t.includes('~', 1) || t.startsWith('}') || cells(t) > CLASS_MAX.cells) return false
+    const [attrs, methods] = klass(id).members!
+    ;(t.includes('(') ? methods : attrs).push(t)
+
+    return attrs.length + methods.length <= CLASS_MAX.members
+  }
+  const relation = new RegExp(`^${ID}\\s+(<\\||\\*|o|<)?(--|\\.\\.)(\\|>|\\*|o|>)?\\s+${ID}(?:\\s*:\\s*(.+))?$`, 'u')
+  let open: string | undefined
+  for (const s of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if (open !== undefined) {
+      if (s === '}') open = undefined
+      else if (!member(open, s)) return undefined
+    } else if ((m = /^direction\s+(TB|TD|LR|RL|BT)$/i.exec(s)) !== null) dir = m[1]!.toUpperCase().replace('TD', 'TB') as Flow['dir']
+    else if ((m = new RegExp(`^class\\s+${ID}(\\s*\\{)?$`, 'u').exec(s)) !== null) {
+      klass(m[1]!)
+      if (m[2] !== undefined) open = m[1]!
+    } else if ((m = relation.exec(s)) !== null) {
+      const [, from, left, line, right, to, text] = m
+      const label = words(text ?? '')
+      if (from === to || (text !== undefined && label === '')) return undefined
+      klass(from!)
+      klass(to!)
+      const edge: FlowEdge = { from: from!, to: to!, label, line: line === '--' ? 'solid' : 'dotted', arrow: false }
+      if (left !== undefined) edge.tail = CLASS_ENDS[left]!
+      if (right !== undefined) edge.mark = CLASS_ENDS[right]!
+      if (!edges.some(e => JSON.stringify(e) === JSON.stringify(edge))) edges.push(edge)
+    } else if ((m = new RegExp(`^${ID}\\s*:\\s*(.+)$`, 'u').exec(s)) !== null) {
+      if (!member(m[1]!, m[2]!)) return undefined
+    } else return undefined
+  }
+  if (open !== undefined || nodes.size === 0 || nodes.size > FLOW_MAX.nodes || edges.length > FLOW_MAX.edges) return undefined
+  if ([...nodes.values()].some(n => FLOW_WORDS.has(n.id) || n.id === 'namespace' || n.id === 'note' || n.id === 'class' || cells(n.id) > CLASS_MAX.cells)) return undefined
+
+  return { dir, nodes: [...nodes.values()], edges }
+}
+
 // An item of the layout: a node (the first ones, as the block lists them) or the point where a long arrow passes a layer. Its box is
 // `w` by `h` cells, `b` its place across the layers.
-type FlowItem = { text: string[]; shape: FlowShape; w: number; h: number; layer: number; b: number }
+type FlowItem = { text: string[]; shape: FlowShape; w: number; h: number; layer: number; b: number; cut?: number[] } // cut: the lines of a class box, under its text line k
 
 // The lines of the card for a flowchart (see `Flow`), or undefined when it is not one this draws or does not fit the card.
 const cardFlow = (body: string[]): Card['lines'] | undefined => {
@@ -1143,6 +1240,14 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
   for (const node of flow.nodes) {
     if (node.shape === 'start' || node.shape === 'end') {
       items.push({ text: [], shape: node.shape, w: node.shape === 'start' ? 2 : 6, h: node.shape === 'start' ? 1 : 3, layer: 0, b: 0 })
+      continue
+    }
+    if (node.shape === 'class') {
+      const [attrs, methods] = node.members!
+      const text = [node.label, ...attrs, ...methods]
+      const w = Math.max(...text.map(cells)) + 4
+      const cut = [...(text.length > 1 ? [1] : []), ...(attrs.length > 0 && methods.length > 0 ? [1 + attrs.length] : [])]
+      items.push({ text, shape: 'class', w: horiz ? w : w + (w % 2), h: text.length + 2, layer: 0, b: 0, cut })
       continue
     }
     const text = wrapLabel(node.label, horiz ? FLOW_MAX.room - 6 : FLOW_MAX.room)
@@ -1248,6 +1353,7 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
   // Along the layers: a band for each layer and, between two, a gap with a track for each item whose arrows turn there (those of one
   // item share it) and, when an arrow has a label, room for it: a row in a column chart, as wide as the label in a row chart.
   const band = layers.map(l => Math.max(1, ...l.filter(i => i < n).map(along)))
+  const pad = le.some(e => e.mark !== undefined || e.tail !== undefined) ? 3 : 0 // a class diagram's marks take room at the start of a gap, before the labels
   const labelOf = (x: { q: number; k: number }) => (x.q === chains[x.k]!.at(-1) ? clip(le[x.k]!.label.replace(/\n/g, ' '), 24) : '')
   const start: number[] = []
   const tops: number[] = []
@@ -1269,7 +1375,7 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     const labels = [...byRow.values()]
     const room = Math.max(0, ...labels.map(ws => ws.reduce((sum, w) => sum + w + 1, -1)))
     size[r] = horiz
-      ? (labels.length > 0 ? turns.size + room + 3 : Math.max(4, turns.size + 3))
+      ? (labels.length > 0 ? turns.size + room + 3 + pad : Math.max(4, turns.size + 3))
       : Math.max(2, turns.size + 1) + (labels.length > 0 ? 1 : 0)
     a += size[r]!
   })
@@ -1306,6 +1412,12 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     let line = pts.map(([p, q]) => put2(xy(p, q))).filter((pt, i, all) => i === 0 || pt[0] !== all[i - 1]![0] || pt[1] !== all[i - 1]![1])
     if (e.rev) line = line.reverse()
     if (e.arrow) arrowHead(shapes, line, EDGE)
+    if (e.mark !== undefined) mark(shapes, line, e.mark, EDGE)
+    if (e.tail !== undefined) {
+      line.reverse()
+      mark(shapes, line, e.tail, EDGE)
+      line.reverse()
+    }
     stroke(shapes, line, e.line, EDGE)
 
     // The label sits on the last stretch of the line, on a patch of the card's colour (and moves aside for one already there).
@@ -1313,7 +1425,7 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     if (text === '') return
     const g = items[chain.at(-2)!]!.layer
     const w = cells(text)
-    const [cx, cy] = put2(xy(horiz ? tops[g]! + tracks[g]!.size + 1 + w / 2 : tops[g]! + size[g]! - 1.5, mid(lastItem)))
+    const [cx, cy] = put2(xy(horiz ? tops[g]! + tracks[g]!.size + 1 + pad + w / 2 : tops[g]! + size[g]! - 1.5, mid(lastItem)))
     const row = Math.round(cy! - 0.5)
     let col = Math.max(0, Math.min(CARD_COLS - w, Math.round(cx! - w / 2)))
     while (labelled.some(l => l.row === row && col < l.col + l.width + 1 && l.col < col + w + 1) && col + w < CARD_COLS) col++
@@ -1331,8 +1443,11 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     else if (it.shape === 'end') {
       const [mx, my] = [bx + it.w / 2, by + it.h / 2]
       shapes.push(['p', Array.from({ length: 33 }, (_, q) => [mx + 1.98 * Math.cos((q * Math.PI) / 16), my + Math.sin((q * Math.PI) / 16)]), EDGE, 1.3], ['d', mx, my, 10, EDGE])
-    } else shapes.push(['p', boxShape(it.shape, bx, by, it.w, it.h), NODE, 1.3])
-    it.text.forEach((text, s) => put(Math.round(by + 1 + s), bx + Math.floor((it.w - cells(text)) / 2), text))
+    } else {
+      shapes.push(['p', boxShape(it.shape === 'class' ? 'rect' : it.shape, bx, by, it.w, it.h), NODE, 1.3])
+      for (const k of it.cut ?? []) shapes.push(['l', bx + 0.5, by + 1 + k, bx + it.w - 0.5, by + 1 + k, NODE, 1.3])
+    }
+    it.text.forEach((text, s) => put(Math.round(by + 1 + s), bx + (it.shape === 'class' && s > 0 ? 2 : Math.floor((it.w - cells(text)) / 2)), text))
   })
   fit(H + top)
 
@@ -1532,11 +1647,8 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
 
   if (kind === 'sequencediagram') return cardSeq(body)
   if (kind === 'flowchart' || kind === 'graph') return cardFlow(body)
-  if (kind === 'statediagram' || kind === 'statediagram-v2') {
-    const flow = parseState(body)
-
-    return flow === undefined ? undefined : drawFlow(flow)
-  }
+  const flow = kind === 'statediagram' || kind === 'statediagram-v2' ? parseState(body) : kind === 'classdiagram' || kind === 'classdiagram-v2' ? parseClasses(body) : undefined
+  if (flow !== undefined) return drawFlow(flow)
 
   return undefined
 }

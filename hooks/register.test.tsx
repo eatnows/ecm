@@ -2292,6 +2292,96 @@ test('/ecm copy card rendered: a mermaid state diagram is drawn as rounded boxes
   expect(isCode(await linesOf(block('stateDiagram-v2', 'A --> B')))).toBe(true)
 })
 
+test('/ecm copy card rendered: a mermaid class diagram is drawn as class boxes and relations; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const boxes = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 0).map(s => s[1] as number[][])
+  const span = (ps: number[][], axis: 0 | 1) => [Math.min(...ps.map(q => q[axis]!)), Math.max(...ps.map(q => q[axis]!))] as const
+  const bars = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 0) // the lines across a class box
+  const polygons = (lines: CardLine[], color: number) => shapesOf(lines).filter(s => s[0] === 'f' && s[2] === color).map(s => (s[1] as number[][]).length)
+
+  // A box for each class: its name over its attributes over its methods, a line between the parts; written order of the members does
+  // not matter (attributes first); Hangul is two cells wide; a class with a name only is a box with no line.
+  const lines = await linesOf(block('classDiagram', 'class Animal {', '  +eat() void', '  +String name', '}', 'Animal : +int age', 'class 물고기', 'class Duck {', '  +swim() void', '}', 'Animal <|-- Duck', 'Animal <|-- 물고기'))
+  expect(isDrawn(lines)).toBe(true)
+  expect(boxes(lines).length).toBe(3)
+  expect(bars(lines).length).toBe(2 + 1) // Animal has two (under the name, under the attributes), Duck one, 물고기 none
+  const rowOf = (word: string) => lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+  expect(rowOf('Animal')).toBeLessThan(rowOf('+String'))
+  expect(rowOf('+String')).toBeLessThan(rowOf('+int'))
+  expect(rowOf('+int')).toBeLessThan(rowOf('+eat'))
+  expect(text(lines)).toContain('+Stringname')
+  expect(text(lines)).toContain('물고기')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '물').every(c => c[2] === 2)).toBe(true)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The class written first is above the other; the hollow triangle (a fill in the card's colour, and its outline) is at the first.
+  expect(span(boxes(lines)[0]!, 1)[1]).toBeLessThan(span(boxes(lines)[1]!, 1)[0])
+  expect(polygons(lines, 10)).toEqual([4, 4]) // two inheritance arrows, a triangle (4 points, closed) each
+  expect(shapesOf(lines).filter(s => s[0] === 'f').length).toBe(2)
+  // The ends of a relation: a hollow triangle, a filled and a hollow diamond, an open arrow; dashes for `..`; a label.
+  const ends = await linesOf(block('classDiagram', 'A <|-- B', 'C *-- D : has', 'E o-- F', 'G --> H', 'I ..> J', 'K <|.. L', 'M -- N', 'O --|> P', 'Q --* R'))
+  expect(isDrawn(ends)).toBe(true)
+  expect(polygons(ends, 10)).toEqual([4, 5, 4, 4]) // A<|-- (triangle), E o-- (diamond), K<|.. and O --|> (triangles): in order of the relations
+  expect(polygons(ends, 9)).toEqual([5, 5]) // C *-- and Q --*
+  expect(shapesOf(ends).filter(s => s[0] === 'p' && s[2] === 9 && (s[1] as number[][]).length === 3).length).toBe(2) // G --> and I ..>
+  expect(shapesOf(ends).filter(s => s[0] === 'l' && s[5] === 9).length).toBeGreaterThan(4) // I ..> and K <|..
+  expect(text(ends)).toContain('has')
+  // `A --|> B` writes A first, so A is above B, the triangle at B; `<--` has its head at the first and the first above all the same.
+  const flip = await linesOf(block('classDiagram', 'Dog --|> Animal'))
+  expect(span(boxes(flip)[0]!, 1)[1]).toBeLessThan(span(boxes(flip)[1]!, 1)[0])
+  expect(shapesOf(flip).find(s => s[0] === 'f' && s[2] === 10)![1]).toBeDefined()
+  // `direction LR` puts them in a row; a label has room between the boxes beside the marks.
+  const lr = await linesOf(block('classDiagram', 'direction LR', 'Customer --> Order : places', 'Order *-- Item : contains'))
+  expect(isDrawn(lr)).toBe(true)
+  expect(span(boxes(lr)[0]!, 0)[1]).toBeLessThan(span(boxes(lr)[1]!, 0)[0])
+  expect(span(boxes(lr)[1]!, 0)[1] + 3 + 'contains'.length).toBeLessThanOrEqual(span(boxes(lr)[2]!, 0)[0]) // the diamond (3 cells), then `contains`
+  // A repeated relation once; a class made by a relation or a member; the case of the words.
+  const made = await linesOf(block('ClassDiagram', 'A --> B', 'A --> B', 'C : +x int'))
+  expect(boxes(made).length).toBe(3)
+  expect(shapesOf(made).filter(s => s[0] === 'p' && s[2] === 9 && (s[1] as number[][]).length === 3).length).toBe(1) // one open head
+
+  // What is not drawn stays code, as written: a generic, an annotation, namespace, notes, links, styles, a number at the end of a
+  // relation, other relations, no spaces round a relation, a class related to itself, a long member, many members, many classes, a
+  // block never closed, nothing in it.
+  const bad = [
+    block('classDiagram', 'class Square~Shape~', 'A --> B'),
+    block('classDiagram', 'class A {', '  List~int~ items', '}'),
+    block('classDiagram', 'class A {', '  <<interface>>', '  +f()', '}'),
+    block('classDiagram', 'class A', '<<interface>> A'),
+    block('classDiagram', 'namespace N {', 'class A', '}'),
+    block('classDiagram', 'A --> B', 'note for A "text"'),
+    block('classDiagram', 'A --> B', 'link A "https://example.com"'),
+    block('classDiagram', 'A --> B', 'click A call f()'),
+    block('classDiagram', 'A --> B', 'style A fill:#f00'),
+    block('classDiagram', 'classDef c fill:#f00', 'A --> B'),
+    block('classDiagram', 'A --> B', 'cssClass "A" c'),
+    block('classDiagram', 'class A:::c', 'A --> B'),
+    block('classDiagram', 'A "1" --> "*" B : has'),
+    block('classDiagram', 'A ()-- B'),
+    block('classDiagram', 'A <|--B'),
+    block('classDiagram', 'A -> B'),
+    block('classDiagram', 'A --> A'),
+    block('classDiagram', 'A --> B :'),
+    block('classDiagram', 'A --> '),
+    block('classDiagram', 'direction XX', 'A --> B'),
+    block('classDiagram', 'class A {', '  +f()'),
+    block('classDiagram', 'class A {', '  ' + 'x'.repeat(41), '}'),
+    block('classDiagram', 'class A {', ...Array.from({ length: 13 }, (_, i) => `  +m${i}()`), '}'),
+    block('classDiagram', ...Array.from({ length: 25 }, (_, i) => `C${i} --> C${i + 1}`)),
+    block('classDiagram', 'direction LR', ...Array.from({ length: 5 }, (_, i) => `class C${i} {\n  +${'m'.repeat(30)}()\n}`), ...Array.from({ length: 4 }, (_, i) => `C${i} --> C${i + 1}`)), // wider than the card
+    block('classDiagram'),
+    block('classDiagram', 'class'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[3]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['classDiagram', 'classA', '<<interface>>A'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  expect(isDrawn(await linesOf(block('stateDiagram-v2', 'A --> B')))).toBe(true)
+  expect(isDrawn(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('classDiagram', 'A --> B')))).toBe(true)
+})
+
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
 // (no toast) and its render hooks are never heard: the engine's own rows stay as they are. In a terminal session the same
 // rows are drawn as ever, and a terminal session with an app attached draws for the terminal only.
