@@ -2340,6 +2340,34 @@ test('/ecm copy card rendered: a mermaid class diagram is drawn as class boxes a
   expect(boxes(made).length).toBe(3)
   expect(shapesOf(made).filter(s => s[0] === 'p' && s[2] === 9 && (s[1] as number[][]).length === 3).length).toBe(1) // one open head
 
+  // A number at an end of a relation is a small text beside the line there (in a column chart's gap, above the line in a row chart's),
+  // at the class it belongs to, and the labels and marks keep their room.
+  const many = await linesOf(block('classDiagram', 'Customer "1" --> "0..1" Order : places', 'Order "1" *-- "1..*" Item'))
+  expect(isDrawn(many)).toBe(true)
+  const place = (lines: CardLine[], word: string) => {
+    const row = lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+    const cs = lines[row]!.cs
+    const at = cs.findIndex((_, i) => cs.slice(i, i + word.length).map(c => c[0]).join('') === word)
+
+    return [row, cs[at]![1]] as const
+  }
+  const [r1] = place(many, '1..*')
+  expect(place(many, '0..1')[0]).toBeGreaterThan(span(boxes(many)[0]!, 1)[1]) // under Customer, above Order
+  expect(place(many, '0..1')[0]).toBeLessThan(span(boxes(many)[1]!, 1)[0] + 1)
+  expect(r1).toBeLessThan(span(boxes(many)[2]!, 1)[0] + 1) // 1..* above Item
+  expect(text(many)).toContain('places')
+  expect(shapesOf(many).filter(s => s[0] === 'f').length).toBe(1) // the diamond
+  const row = await linesOf(block('classDiagram', 'direction LR', 'A "1" --> "*" B : x', 'B "0..1" *-- "1..*" C'))
+  expect(isDrawn(row)).toBe(true)
+  expect(text(row)).toContain('0..1')
+  expect(text(row)).toContain('1..*')
+  expect(row.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The notes are inside the gap between the two boxes: after the box they leave, before the box they enter.
+  const [nr, nc] = place(row, '1..*')
+  expect(nc).toBeGreaterThan(span(boxes(row)[1]!, 0)[1])
+  expect(nc + 4).toBeLessThanOrEqual(span(boxes(row)[2]!, 0)[0] + 1)
+  expect(nr).toBeLessThan(span(boxes(row)[1]!, 1)[1])
+
   // What is not drawn stays code, as written: a generic, an annotation, namespace, notes, links, styles, a number at the end of a
   // relation, other relations, no spaces round a relation, a class related to itself, a long member, many members, many classes, a
   // block never closed, nothing in it.
@@ -2356,7 +2384,10 @@ test('/ecm copy card rendered: a mermaid class diagram is drawn as class boxes a
     block('classDiagram', 'classDef c fill:#f00', 'A --> B'),
     block('classDiagram', 'A --> B', 'cssClass "A" c'),
     block('classDiagram', 'class A:::c', 'A --> B'),
-    block('classDiagram', 'A "1" --> "*" B : has'),
+    block('classDiagram', 'A "123456789" --> B'), // a number of more than 8 cells
+    block('classDiagram', 'A " " --> B'),
+    block('classDiagram', 'A "1" --> "*"'),
+    block('classDiagram', 'A "1" "2" --> B'),
     block('classDiagram', 'A ()-- B'),
     block('classDiagram', 'A <|--B'),
     block('classDiagram', 'A -> B'),

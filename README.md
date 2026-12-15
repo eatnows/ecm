@@ -385,12 +385,13 @@ classDiagram
 | `<\|--` `--\|>` · `*--` `--*` · `o--` `--o` · `<--` `-->` · `--` | Inheritance (hollow triangle), composition (filled diamond), aggregation (hollow diamond), association (open arrow), a link. |
 | `..` in place of `--` | The same, dotted (`<\|..` realization, `..>` dependency). |
 | `A <\|-- B : label` | A label on a relation. A relation has spaces round it. |
+| `A "1" --> "*" B` · `"0..1"` · `"1..*"` | A number at an end of a relation (up to 8 cells): a small text beside the line, at its class. |
 | `direction LR` · `RL` · `TB` · `BT` | The direction (top to bottom when left out). |
 
 The class written first is above the one written second, as in mermaid, whatever the marks.
 
 Anything else is drawn as code, as written: a generic (`~T~`), an annotation (`<<interface>>`), `namespace`, `note`, `link`, `click`,
-`callback`, `style`, `classDef`, `cssClass`, `:::`, a number at the end of a relation (`"1" --> "*"`), other relations (`()--`), a relation
+`callback`, `style`, `classDef`, `cssClass`, `:::`, other relations (`()--`), a relation
 from a class to itself, more than 24 classes or 40 relations, a diagram wider than the card.
 
 ## Known limits

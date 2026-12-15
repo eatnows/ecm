@@ -895,9 +895,9 @@ const cardChart = (body: string[]): Card['lines'] | undefined => {
 // characters of the card.
 type BoxKind = 'rect' | 'round' | 'diamond' | 'circle'
 type FlowShape = BoxKind | 'start' | 'end' | 'class' // start and end: the dot and the ringed dot of a state diagram, with no text; class: a class diagram's box
-// What a class diagram puts at the end of a relation: a hollow triangle (inheritance), a hollow or filled diamond, an open arrow.
+// What a class diagram puts at the end of a relation (and a small text, `fromNote` and `toNote`, beside the line there): a hollow triangle (inheritance), a hollow or filled diamond, an open arrow.
 type Mark = 'tri' | 'diamond' | 'diamondFill' | 'open'
-type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean; mark?: Mark; tail?: Mark }
+type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean; mark?: Mark; tail?: Mark; fromNote?: string; toNote?: string }
 // A class has its attributes and then its methods under its name.
 type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape; members?: [string[], string[]] }[]; edges: FlowEdge[] }
 const FLOW_SHAPES: Record<string, [BoxKind, string]> = { '((': ['circle', '))'], '(': ['round', ')'], '[': ['rect', ']'], '{': ['diamond', '}'] }
@@ -1154,6 +1154,7 @@ const parseState = (body: string[]): Flow | undefined => {
 //   }
 //   Animal : +int age                  a member written on a line of its own
 //   Animal <|-- Duck : extends         relations, with spaces around them, and a label
+//   Customer "1" --> "*" Order         a number ("1", "0..1", "*") at an end, a small text beside the line there
 //   ```
 //
 // Relations: `<|--` `--|>` inheritance (a hollow triangle), `*--` `--*` composition (a filled diamond), `o--` `--o` aggregation (a hollow
@@ -1161,11 +1162,11 @@ const parseState = (body: string[]): Flow | undefined => {
 // class written first is drawn above the one written second, as mermaid does.
 //
 // Anything else is not drawn: the block stays code, as written (a class written with `~` for a generic, `<<interface>>` and the like,
-// `namespace`, `note`, `link`, `click`, `callback`, `style`, `classDef`, `cssClass`, `:::`, a number (`"1"`) at an end of a relation, other
+// `namespace`, `note`, `link`, `click`, `callback`, `style`, `classDef`, `cssClass`, `:::`, a number of more than 8 cells at an end of a relation, other
 // relations such as `()--`, a relation with no spaces round it, a class related to itself, a member of more than 40 cells, a class of more
 // than 12 members, more than 24 classes or 40 relations, a diagram wider than the card).
 const CLASS_ENDS: Record<string, Mark> = { '<|': 'tri', '|>': 'tri', '*': 'diamondFill', o: 'diamond', '<': 'open', '>': 'open' }
-const CLASS_MAX = { members: 12, cells: 40 }
+const CLASS_MAX = { members: 12, cells: 40, note: 8 }
 
 const parseClasses = (body: string[]): Flow | undefined => {
   const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
@@ -1187,7 +1188,7 @@ const parseClasses = (body: string[]): Flow | undefined => {
 
     return attrs.length + methods.length <= CLASS_MAX.members
   }
-  const relation = new RegExp(`^${ID}\\s+(<\\||\\*|o|<)?(--|\\.\\.)(\\|>|\\*|o|>)?\\s+${ID}(?:\\s*:\\s*(.+))?$`, 'u')
+  const relation = new RegExp(`^${ID}(?:\\s+"([^"]+)")?\\s+(<\\||\\*|o|<)?(--|\\.\\.)(\\|>|\\*|o|>)?(?:\\s+"([^"]+)")?\\s+${ID}(?:\\s*:\\s*(.+))?$`, 'u')
   let open: string | undefined
   for (const s of src.slice(1)) {
     let m: RegExpExecArray | null
@@ -1199,14 +1200,16 @@ const parseClasses = (body: string[]): Flow | undefined => {
       klass(m[1]!)
       if (m[2] !== undefined) open = m[1]!
     } else if ((m = relation.exec(s)) !== null) {
-      const [, from, left, line, right, to, text] = m
+      const [, from, fromNote, left, line, right, toNote, to, text] = m
       const label = words(text ?? '')
-      if (from === to || (text !== undefined && label === '')) return undefined
+      if (from === to || (text !== undefined && label === '') || [fromNote, toNote].some(note => note !== undefined && (cells(note) > CLASS_MAX.note || note.trim() === ''))) return undefined
       klass(from!)
       klass(to!)
       const edge: FlowEdge = { from: from!, to: to!, label, line: line === '--' ? 'solid' : 'dotted', arrow: false }
       if (left !== undefined) edge.tail = CLASS_ENDS[left]!
       if (right !== undefined) edge.mark = CLASS_ENDS[right]!
+      if (fromNote !== undefined) edge.fromNote = fromNote.trim()
+      if (toNote !== undefined) edge.toNote = toNote.trim()
       if (!edges.some(e => JSON.stringify(e) === JSON.stringify(edge))) edges.push(edge)
     } else if ((m = new RegExp(`^${ID}\\s*:\\s*(.+)$`, 'u').exec(s)) !== null) {
       if (!member(m[1]!, m[2]!)) return undefined
@@ -1353,7 +1356,8 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
   // Along the layers: a band for each layer and, between two, a gap with a track for each item whose arrows turn there (those of one
   // item share it) and, when an arrow has a label, room for it: a row in a column chart, as wide as the label in a row chart.
   const band = layers.map(l => Math.max(1, ...l.filter(i => i < n).map(along)))
-  const pad = le.some(e => e.mark !== undefined || e.tail !== undefined) ? 3 : 0 // a class diagram's marks take room at the start of a gap, before the labels
+  const pad = le.some(e => e.mark !== undefined || e.tail !== undefined) ? 3 : 0 // a class diagram's marks take room at both ends of a gap
+  const noteOf = (k: number, atStart: boolean) => ((atStart === !le[k]!.rev ? le[k]!.fromNote : le[k]!.toNote) ?? '') // the small text at the layout's start or end of an arrow
   const labelOf = (x: { q: number; k: number }) => (x.q === chains[x.k]!.at(-1) ? clip(le[x.k]!.label.replace(/\n/g, ' '), 24) : '')
   const start: number[] = []
   const tops: number[] = []
@@ -1374,9 +1378,11 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     for (const x of us) if (labelOf(x) !== '') byRow.set(mid(x.q), [...(byRow.get(mid(x.q)) ?? []), cells(labelOf(x))])
     const labels = [...byRow.values()]
     const room = Math.max(0, ...labels.map(ws => ws.reduce((sum, w) => sum + w + 1, -1)))
+    // The small texts at the ends of arrows leaving and entering this gap: side by side in a column chart's gap, in a row above the line in a row chart's.
+    const noteWidth = Math.max(0, ...us.map(x => (x.p === chains[x.k]![0] ? cells(noteOf(x.k, true)) : 0) + (x.q === chains[x.k]!.at(-1) ? cells(noteOf(x.k, false)) : 0)))
     size[r] = horiz
-      ? (labels.length > 0 ? turns.size + room + 3 + pad : Math.max(4, turns.size + 3))
-      : Math.max(2, turns.size + 1) + (labels.length > 0 ? 1 : 0)
+      ? Math.max(labels.length > 0 ? turns.size + room + 3 + 2 * pad : Math.max(4, turns.size + 3) + 2 * pad, noteWidth > 0 ? noteWidth + 3 : 0)
+      : Math.max(2, turns.size + 1) + (labels.length > 0 ? 1 : 0) + (noteWidth > 0 ? 1 : 0) + (pad > 0 ? 1 : 0)
     a += size[r]!
   })
   const W = horiz ? a : spread
@@ -1419,6 +1425,18 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
       line.reverse()
     }
     stroke(shapes, line, e.line, EDGE)
+
+    // The small texts at the ends: beside the line, in the first and the last row of the gap (a column chart), above it (a row chart).
+    for (const atStart of [true, false]) {
+      const note = noteOf(k, atStart)
+      if (note === '') continue
+      const g = items[atStart ? chain[0]! : chain.at(-2)!]!.layer
+      const across = mid(atStart ? chain[0]! : lastItem)
+      const w = cells(note)
+      const [cx, cy] = put2(xy(horiz ? (atStart ? tops[g]! : tops[g]! + size[g]!) : tops[g]! + (atStart ? 0.5 : size[g]! - 0.5), across))
+      const left = atStart !== (flow.dir === 'RL') // the text runs right of the point
+      tags.push(horiz ? { row: Math.round(cy! - 0.5) - 1, col: Math.max(0, Math.round(cx!) - (left ? 0 : w)), text: note } : { row: Math.round(cy! - 0.5), col: Math.min(CARD_COLS - w, Math.round(cx!) + 1), text: note })
+    }
 
     // The label sits on the last stretch of the line, on a patch of the card's colour (and moves aside for one already there).
     const text = labelOf(units.find(x => x.k === k && x.q === lastItem)!)
