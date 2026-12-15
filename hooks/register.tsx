@@ -67,6 +67,10 @@ const CELL_W = 8
 const CELL_H = 16
 // Fallback sizes (longest side) when a converted PNG is still over MAX_BYTES.
 const SIZES = [1600, 1000, 600]
+// A picture drawn on the screen has at most this many pixels along its longest side: a few bytes can hold a great many pixels, and a
+// terminal that is sent 3500 pixels or more of one picture may draw nothing at all (1800 is seen to draw). The box is at most 255 cells
+// of CELL_W (2040 px), so nothing larger could look larger.
+const LONGEST_MAX = 1800
 // Equal width, so the engine's own `❯` and `⏺` marks line up under each other.
 const LABEL_YOU = 'you    '
 const LABEL_CLAUDE = 'claude '
@@ -133,7 +137,8 @@ const OPENABLE = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?)$/i
 // An absolute or ~ path to a picture; not the tail of a URL.
 const PATH = /(?<![\w:/.])(?:~|\/)[^\s'"`()<>[\]]*\.(?:png|jpe?g|gif|webp)(?![\w/])/gi
 
-type Pic = { png: string; width: number; height: number }
+// `full`: the picture as it was, when what is drawn is a smaller one made of it: the size shown beside it and the picture copied are its.
+type Pic = { png: string; width: number; height: number; full?: { png: string; width: number; height: number } }
 type Call = EngineInterface
 
 // Per-load memo: a row is redrawn often, a sips run is not cheap.
@@ -150,7 +155,8 @@ const readPaths = new Map<string, string>()
 const altFor = (path?: string, size?: Pic) => {
   if (path === undefined) return '[image]'
   const quoted = /\s/.test(path) ? `"${path}"` : path
-  const dims = size === undefined ? '' : ` ${size.width}x${size.height}`
+  const whole = size?.full ?? size
+  const dims = whole === undefined ? '' : ` ${whole.width}x${whole.height}`
 
   return `[img: ${path.split('/').pop()}${dims} · /ecm img --open ${quoted}]`
 }
@@ -182,7 +188,7 @@ const pictureRows = (
     const name = path === undefined ? 'image' : path.split('/').pop()
     // A hotkey works only where the plugin's site (the band) holds the focus.
     const hint = hotkey === undefined ? '' : ` [${hotkey}]`
-    const label = `${isOpen ? '▾' : '▸'} ${name} ${pic.width}x${pic.height} — ${isOpen ? 'fold' : 'expand'}${hint}`
+    const label = `${isOpen ? '▾' : '▸'} ${name} ${(pic.full ?? pic).width}x${(pic.full ?? pic).height} — ${isOpen ? 'fold' : 'expand'}${hint}`
     const keys = hotkey === undefined ? {} : { hotkey }
     const copyKeys = copyHotkey === undefined ? {} : { hotkey: copyHotkey }
     // The icon alone: where it sits (by a message, a code block, a picture) says what it copies.
@@ -257,8 +263,9 @@ const pngSize = (b64: string) => {
 
 const fits = (b64: string) => (b64.length * 3) / 4 <= MAX_BYTES
 
-// A PNG of at most 2 MiB from a file (`path`) or from bytes (`base64`): as is
-// when it already is one, else through sips (macOS), shrinking until it fits.
+// A PNG of at most 2 MiB and LONGEST_MAX pixels from a file (`path`) or from bytes (`base64`): as is
+// when it already is one, else through sips (macOS), shrinking until it fits. A picture only too large in pixels
+// is kept whole in `full` (for the size shown and for copying).
 const toPng = async ($: Call, { path, base64 }: { path?: string; base64?: string }): Promise<Pic | null> => {
   let b64 = base64
   if (b64 === undefined && path !== undefined) {
@@ -266,39 +273,52 @@ const toPng = async ($: Call, { path, base64 }: { path?: string; base64?: string
     b64 = await $.fs.read(path, { as: 'bytes' }).then(r => r.base64, () => undefined)
   }
   const size = b64 === undefined ? null : pngSize(b64)
-  if (b64 !== undefined && size !== null && fits(b64)) return { png: b64, ...size }
+  const whole: Pic | undefined = b64 !== undefined && size !== null && fits(b64) ? { png: b64, ...size } : undefined
+  const big = whole !== undefined && Math.max(whole.width, whole.height) > LONGEST_MAX
+  if (whole !== undefined && !big) return whole
 
-  const tmp = (await $.process.run(['mktemp', '-d'])).stdout.trim()
-  const inFile = `${tmp}/in`
-  const outFile = `${tmp}/out.png`
-  try {
-    let input = path
-    if (input === undefined) {
-      input = inFile
-      await $.fs.write(input, { base64: b64 ?? '' })
-    }
-    // A source over MAX_BYTES starts at the shrunk sizes: a full-size PNG of it
-    // can pass what `$.fs.read` takes (4 MiB), and costs seconds to write.
-    const origin = b64 !== undefined ? (b64.length * 3) / 4 : path === undefined ? 0 : await $.fs.stat(path).then(s => s.size, () => 0)
-    let longest = Infinity
-    for (const max of origin > MAX_BYTES ? SIZES : [0, ...SIZES]) {
-      if (max >= longest) continue
-      const resize = max === 0 ? [] : ['-Z', String(max)]
-      const ran = await $.process.run(['sips', '-s', 'format', 'png', ...resize, input, '--out', outFile])
-      if (ran.exitCode !== 0) return null
-      const { size } = await $.fs.stat(outFile)
-      const { base64: png } = await $.fs.read(outFile, { as: 'bytes', offset: 0, length: Math.min(size, MAX_BYTES) })
-      const out = pngSize(png)
-      if (out === null) return null
-      if (size <= MAX_BYTES) return { png, ...out }
-      longest = Math.max(out.width, out.height)
-    }
+  const convert = async (): Promise<Pic | null> => {
+    const tmp = (await $.process.run(['mktemp', '-d'])).stdout.trim()
+    const inFile = `${tmp}/in`
+    const outFile = `${tmp}/out.png`
+    try {
+      let input = path
+      if (input === undefined) {
+        input = inFile
+        await $.fs.write(input, { base64: b64 ?? '' })
+      }
+      // A source over MAX_BYTES starts at the shrunk sizes: a full-size PNG of it
+      // can pass what `$.fs.read` takes (4 MiB), and costs seconds to write.
+      const origin = b64 !== undefined ? (b64.length * 3) / 4 : path === undefined ? 0 : await $.fs.stat(path).then(s => s.size, () => 0)
+      let longest = Infinity
+      let kept = big ? whole : undefined
+      for (const max of origin > MAX_BYTES ? SIZES : big ? [LONGEST_MAX, ...SIZES] : [0, ...SIZES]) {
+        if (max >= longest) continue
+        const resize = max === 0 ? [] : ['-Z', String(max)]
+        const ran = await $.process.run(['sips', '-s', 'format', 'png', ...resize, input, '--out', outFile])
+        if (ran.exitCode !== 0) return null
+        const { size } = await $.fs.stat(outFile)
+        const { base64: png } = await $.fs.read(outFile, { as: 'bytes', offset: 0, length: Math.min(size, MAX_BYTES) })
+        const out = pngSize(png)
+        if (out === null) return null
+        longest = Math.max(out.width, out.height)
+        if (size <= MAX_BYTES && longest <= LONGEST_MAX) return { png, ...out, ...(kept === undefined ? {} : { full: kept }) }
+        if (size <= MAX_BYTES) kept ??= { png, ...out } // a PNG of it that is small in bytes only
+      }
 
-    return null
-  } finally {
-    for (const file of [inFile, outFile]) await $.fs.remove(file).catch(() => undefined)
-    await $.fs.remove(tmp).catch(() => undefined)
+      return null
+    } finally {
+      for (const file of [inFile, outFile]) await $.fs.remove(file).catch(() => undefined)
+      await $.fs.remove(tmp).catch(() => undefined)
+    }
   }
+  // Where sips is not there or fails, a picture only too large in pixels is drawn as it is, as it was.
+  const made = await convert().catch(error => {
+    if (big) return null
+    throw error
+  })
+
+  return made ?? (big ? whole! : null)
 }
 
 const expand = async ($: Call, path: string) => {
@@ -2180,7 +2200,7 @@ const copyImage = async ($: Call, pic: Pic, surface?: RenderSurface, note = '') 
   if (tmp === '') return say('could not copy image: no temp folder')
   const file = `${tmp}/copy.png`
   try {
-    await $.fs.write(file, { base64: pic.png })
+    await $.fs.write(file, { base64: (pic.full ?? pic).png })
     const ran = await $.process.run(['osascript', '-e', `set the clipboard to (read (POSIX file "${file}") as «class PNGf»)`])
 
     return say(ran.exitCode === 0 ? `copied image${note}: paste it in the prompt with Ctrl+V` : `could not copy image: ${ran.stderr.trim().slice(0, 80)}`)

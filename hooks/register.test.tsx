@@ -1301,6 +1301,82 @@ test('a bubble follows its row: three flow rows, bars and lines sized by their n
   }
 })
 
+// A PNG's bytes with the size its header gives changed: the picture is not drawn here, only its size is read.
+const sizedPng = (width: number, height: number) => {
+  const bytes = Uint8Array.from(atob(PNG), c => c.charCodeAt(0))
+  new DataView(bytes.buffer).setUint32(16, width)
+  new DataView(bytes.buffer).setUint32(20, height)
+
+  return btoa(String.fromCharCode(...bytes))
+}
+
+test('a picture of many pixels and few bytes is drawn smaller; the size shown and the picture copied are the whole', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const sources: Record<string, string> = { '/x/big.png': sizedPng(4000, 3000), '/x/edge.png': sizedPng(1800, 900), '/x/small.png': PNG, '/x/tall.png': sizedPng(900, 3600) }
+  const SMALL = sizedPng(1800, 1350)
+  let shrunk = SMALL
+  let sipsFails = false
+  const sips: string[][] = []
+  const copied: string[] = []
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'sips') sips.push(e.argv.slice(1, -3))
+
+    return { value: { exitCode: e.argv[0] === 'sips' && sipsFails ? 1 : 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-i\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as never }
+  })
+  let outSizes: number[] = []
+  on('fs.read', (_, e) => {
+    if (e.path === '/x/huge.png') throw new Error('over 4 MiB')
+
+    return { value: { base64: e.path.endsWith('out.png') ? shrunk : sources[e.path] ?? PNG } }
+  })
+  on('fs.stat', (_, e) => ({ value: { kind: 'file', size: e.path === '/x/huge.png' ? 5 * 1024 * 1024 : e.path.endsWith('out.png') ? outSizes.shift() ?? 1000 : 1000, mtimeMs: 1, isLink: false } }))
+  on('fs.write', (_, e) => {
+    if (e.path.endsWith('copy.png')) copied.push((e as unknown as { base64: string }).base64)
+
+    return { value: undefined }
+  })
+  on('fs.remove', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const drawn = async () => ((await pictureOf(await $.ui.mount(BAND)))?.props.source as { png: string } | undefined)?.png
+
+  // 4000x3000 in a few bytes: sips shrinks it to the longest side of 1800; the picture drawn is the shrunk one, its label and alt give the
+  // whole size, and copying the image copies the whole.
+  const shown = await runEcm($, 'img /x/big.png')
+  expect(shown.text).toMatch(/4000x3000/)
+  expect(sips).toEqual([['-s', 'format', 'png', '-Z', '1800']])
+  expect(await drawn()).toBe(SMALL)
+  await runEcm($, 'copy image')
+  expect(copied).toEqual([sources['/x/big.png']])
+
+  // At the limit, or under it, as it is, and no sips at all; so for a tall one over it (the longest side counts).
+  sips.length = 0
+  await runEcm($, 'img /x/edge.png')
+  expect(await drawn()).toBe(sources['/x/edge.png'])
+  await runEcm($, 'img /x/small.png')
+  expect(await drawn()).toBe(PNG)
+  expect(sips).toEqual([])
+  shrunk = sizedPng(450, 1800)
+  expect((await runEcm($, 'img /x/tall.png')).text).toMatch(/900x3600/)
+  expect(sips.length).toBe(1)
+  expect(await drawn()).toBe(shrunk)
+
+  // A file over the bytes that fit starts at 1600 and goes down while the result is over them (as it did); the result is the shrunk one.
+  sips.length = 0
+  shrunk = sizedPng(1600, 800)
+  outSizes = [3 * 1024 * 1024, 100]
+  await runEcm($, 'img /x/huge.png')
+  expect(sips).toEqual([['-s', 'format', 'png', '-Z', '1600'], ['-s', 'format', 'png', '-Z', '1000']])
+  expect(await drawn()).toBe(shrunk)
+
+  // Where sips cannot be run, such a picture is drawn as it was (not left out).
+  sipsFails = true
+  await runEcm($, 'img /x/big.png')
+  expect(await drawn()).toBe(sources['/x/big.png'])
+  expect(w.toasts.some(t => /not a picture/.test(t))).toBe(false)
+})
+
 test('/ecm img with no argument says how to use it and what is pinned; there is no /img command', async ($, on) => {
   const registered: string[] = []
   on('command.register', (_, e) => {

@@ -194,6 +194,8 @@ or not the icon shows, so nothing moves when it appears and a long code line is 
 
 At most 3 pictures per reply or tool group, at most 20 rows tall. A picture that is not a PNG is converted to one, and one over
 2 MiB is shrunk, with `sips` (1600, then 1000, then 600 px on the long side).
+A picture of more than 1800 px on its long side is drawn at 1800 (a terminal may draw nothing of a larger one, whatever its bytes): the size beside it and
+`/ecm copy image` stay the whole picture's.
 
 ## Settings
 
