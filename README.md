@@ -301,7 +301,7 @@ sits at the line's far end). Hangul labels are two cells wide as everywhere.
 
 Anything else is drawn as code, as written: `subgraph`, `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
 (`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
-(`erDiagram`, `gantt`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
+(`gantt`, `mindmap`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
 `raw` mode draws every `mermaid` block as code too.
 
 ## Sequence diagrams in cards
@@ -434,6 +434,33 @@ xychart-beta
 
 Anything else is drawn as code, as written: bars and lines together, a horizontal line, an x axis of numbers (`x-axis 1 --> 10`) or none,
 a count of values that is not the labels', a value that is not a number, `accTitle`, `accDescr`, `config`.
+
+## Entity diagrams in cards
+
+A `mermaid` block whose first line is `erDiagram` is drawn like a class diagram: a box for each entity (its name, then its attributes in
+columns) and a line for each relation, with a mark at each end for how many.
+
+````markdown
+```mermaid
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  CUSTOMER {
+    string name PK
+    string email UK "the login"
+  }
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `A ||--o{ B : label` | A relation (spaces round it; a label of a word or `"words"`). `--` a line, `..` a dotted one. |
+| `\|\|` · `\|o` `o\|` · `}\|` `\|{` · `}o` `o{` | The ends: exactly one, zero or one, one or more, zero or more (a bar, a circle, a crow's foot). |
+| `A { type name PK "comment" }` | An entity with attributes (up to 12, of up to 40 cells): a type, a name, keys `PK` `FK` `UK`, a quoted comment. An entity is also made when a relation names it. |
+| `direction LR` · `RL` · `TB` · `BT` | The direction (top to bottom when left out). |
+
+The entity written first is above the one written second. Anything else is drawn as code, as written: an alias (`p[Person]`), a name in
+quotes, words (`one or more`) in place of marks, a relation with no label, `style`, `classDef`, `class`, any other key, a relation of an
+entity to itself, more than 24 entities or 40 relations, a diagram wider than the card.
 
 ## Known limits
 

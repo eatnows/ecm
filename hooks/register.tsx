@@ -978,15 +978,15 @@ const parseXY = (body: string[]): Chart | undefined => {
 //   ```
 //
 // Anything else is not drawn: the block stays code, as written (subgraph, style, classDef, click, `&`, `-- text -->`, other shapes
-// and arrows, an edge from a node to itself, other diagrams such as erDiagram, more than 24 nodes or 40 arrows, a label of more
+// and arrows, an edge from a node to itself, other diagrams such as gantt, more than 24 nodes or 40 arrows, a label of more
 // than four lines, a chart that does not fit the card's width). The layout is plain layers: a node's layer is its longest path from a
 // start (an arrow that closes a loop points back), the order in a layer is swept to cut crossings, and an arrow leaves a node's middle,
 // runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
 // characters of the card.
 type BoxKind = 'rect' | 'round' | 'diamond' | 'circle'
 type FlowShape = BoxKind | 'start' | 'end' | 'class' // start and end: the dot and the ringed dot of a state diagram, with no text; class: a class diagram's box
-// What a class diagram puts at the end of a relation (and a small text, `fromNote` and `toNote`, beside the line there): a hollow triangle (inheritance), a hollow or filled diamond, an open arrow.
-type Mark = 'tri' | 'diamond' | 'diamondFill' | 'open'
+// What a class or entity diagram puts at the end of a relation (and a small text, `fromNote` and `toNote`, beside the line there): a hollow triangle (inheritance), a hollow or filled diamond, an open arrow.
+type Mark = 'tri' | 'diamond' | 'diamondFill' | 'open' | 'one' | 'zeroOne' | 'many' | 'zeroMany' // the last four: an entity diagram's exactly one, zero or one, one or more, zero or more
 type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean; mark?: Mark; tail?: Mark; fromNote?: string; toNote?: string }
 // A class has its attributes and then its methods under its name.
 type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape; members?: [string[], string[]] }[]; edges: FlowEdge[] }
@@ -1123,6 +1123,21 @@ const mark = (shapes: Shape[], line: number[][], kind: Mark, color: number) => {
   const at = (a: number, b: number) => (dx !== 0 ? [tip[0]! - (dx * a) / 9.6, tip[1]! + b / 19] : [tip[0]! + b / 9.6, tip[1]! - (dy * a) / 19])
   if (kind === 'open') {
     shapes.push(['p', [at(11, -5.5), tip, at(11, 5.5)], color, 1.3])
+
+    return
+  }
+  if (kind === 'one' || kind === 'zeroOne' || kind === 'many' || kind === 'zeroMany') {
+    const bar = (a: number) => shapes.push(['l', ...at(a, -6), ...at(a, 6), color, 1.3])
+    const crow = kind === 'many' || kind === 'zeroMany'
+    const far = kind === 'one' ? 10 : kind === 'zeroOne' ? 18 : kind === 'many' ? 18 : 26
+    if (crow) shapes.push(['l', ...at(0, -7), ...at(14, 0), color, 1.3], ['l', ...at(0, 7), ...at(14, 0), color, 1.3], ['l', ...at(0, 0), ...at(14, 0), color, 1.3])
+    if (kind === 'one') bar(5)
+    if (kind === 'one' || kind === 'many' || kind === 'zeroOne') bar(kind === 'zeroOne' ? 5 : kind === 'one' ? 10 : 18)
+    if (kind === 'zeroOne' || kind === 'zeroMany') {
+      const ring = Array.from({ length: 17 }, (_, i) => at((kind === 'zeroOne' ? 14 : 22) + 4 * Math.cos((i * Math.PI) / 8), 4 * Math.sin((i * Math.PI) / 8)))
+      shapes.push(['f', ring, 10], ['p', ring, color, 1.3])
+    }
+    line[line.length - 1] = at(far, 0)
 
     return
   }
@@ -1307,6 +1322,85 @@ const parseClasses = (body: string[]): Flow | undefined => {
   }
   if (open !== undefined || nodes.size === 0 || nodes.size > FLOW_MAX.nodes || edges.length > FLOW_MAX.edges) return undefined
   if ([...nodes.values()].some(n => FLOW_WORDS.has(n.id) || n.id === 'namespace' || n.id === 'note' || n.id === 'class' || cells(n.id) > CLASS_MAX.cells)) return undefined
+
+  return { dir, nodes: [...nodes.values()], edges }
+}
+
+// An entity diagram: a fenced block whose first line is `erDiagram`, drawn as the class diagram is (the same layers and boxes): a box for
+// each entity (its name, then its attributes) and a line for each relation, with a mark at each end for how many.
+//
+//   ```mermaid
+//   erDiagram
+//   direction LR                         TB (the default), TD, LR, RL or BT
+//   CUSTOMER ||--o{ ORDER : places       a relation, with spaces round it, and its label (a word or "words")
+//   CUSTOMER {                           an entity with attributes: a type, a name, PK FK UK, a "comment"
+//     string name PK
+//     string email UK "the login"
+//   }
+//   ```
+//
+// The ends: `||` exactly one, `|o` and `o|` zero or one, `}|` and `|{` one or more, `}o` and `o{` zero or more (the left end's mark is
+// read as written: `}o` and `}|` and `|o` and `||`; the right end's: `o{` and `|{` and `o|` and `||`); `--` a line, `..` a dotted one. The
+// entity written first is drawn above the one written second.
+//
+// Anything else is not drawn: the block stays code, as written (an alias `p[Person]`, a name in quotes, the words `one or more` and the
+// like in place of marks, a relation with no label or with no spaces round it, a relation of an entity to itself, `style`, `classDef`,
+// `class`, a key other than PK, FK, UK, a comment not in quotes, an attribute of more than 40 cells, an entity of more than 12 attributes,
+// more than 24 entities or 40 relations, a diagram wider than the card).
+const ER_LEFT: Record<string, Mark> = { '||': 'one', '|o': 'zeroOne', '}o': 'zeroMany', '}|': 'many' }
+const ER_RIGHT: Record<string, Mark> = { '||': 'one', 'o|': 'zeroOne', 'o{': 'zeroMany', '|{': 'many' }
+
+const parseEr = (body: string[]): Flow | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^erDiagram$/i.test(src[0] ?? '')) return undefined
+  let dir: Flow['dir'] = 'TB'
+  const nodes = new Map<string, Flow['nodes'][number]>()
+  const edges: FlowEdge[] = []
+  const ID = '([\\p{L}\\p{N}_-]+)'
+  const entity = (id: string) => {
+    if (!nodes.has(id)) nodes.set(id, { id, label: id, shape: 'class', members: [[], []] })
+
+    return nodes.get(id)!
+  }
+  const attribute = /^(\S+)\s+(\S+)((?:\s+(?:PK|FK|UK)(?:\s*,\s*(?:PK|FK|UK))*)?)(?:\s+"([^"]*)")?$/
+  const rows = new Map<string, string[][]>()
+  const relation = new RegExp(`^${ID}\\s+(\\|\\||\\|o|\\}o|\\}\\|)(--|\\.\\.)(\\|\\||o\\||o\\{|\\|\\{)\\s+${ID}\\s*:\\s*(.+)$`, 'u')
+  let open: string | undefined
+  for (const s of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if (open !== undefined) {
+      if (s === '}') {
+        open = undefined
+        continue
+      }
+      const a = attribute.exec(s)
+      const list = rows.get(open)!
+      if (a === null || list.length >= CLASS_MAX.members) return undefined
+      list.push([a[1]!, a[2]!, a[3]!.trim().replace(/\s+/g, ''), a[4] === undefined ? '' : `"${a[4]}"`])
+    } else if ((m = /^direction\s+(TB|TD|LR|RL|BT)$/i.exec(s)) !== null) dir = m[1]!.toUpperCase().replace('TD', 'TB') as Flow['dir']
+    else if ((m = relation.exec(s)) !== null) {
+      const [, from, left, line, right, to, text] = m
+      const label = words(text!.trim().replace(/^"(.*)"$/s, '$1'))
+      if (from === to || label === '') return undefined
+      entity(from!)
+      entity(to!)
+      const edge: FlowEdge = { from: from!, to: to!, label, line: line === '--' ? 'solid' : 'dotted', arrow: false, tail: ER_LEFT[left!]!, mark: ER_RIGHT[right!]! }
+      if (!edges.some(e => JSON.stringify(e) === JSON.stringify(edge))) edges.push(edge)
+    } else if ((m = new RegExp(`^${ID}\\s*\\{$`, 'u').exec(s)) !== null) {
+      entity(m[1]!)
+      if (rows.has(m[1]!)) return undefined
+      rows.set(m[1]!, [])
+      open = m[1]!
+    } else if ((m = new RegExp(`^${ID}$`, 'u').exec(s)) !== null) entity(m[1]!)
+    else return undefined
+  }
+  if (open !== undefined || nodes.size === 0 || nodes.size > FLOW_MAX.nodes || edges.length > FLOW_MAX.edges) return undefined
+  // An attribute is a line of its columns, each as wide as the widest in its entity.
+  for (const [id, list] of rows) {
+    const widths = [0, 1, 2].map(c => Math.max(0, ...list.map(r => cells(r[c]!))))
+    nodes.get(id)!.members![0] = list.map(r => [0, 1, 2].map(c => r[c]! + ' '.repeat(widths[c]! - cells(r[c]!))).join(' ').trimEnd() + (r[3] === '' ? '' : ' ' + r[3]))
+  }
+  if ([...nodes.values()].some(n => n.members![0].some(row => cells(row) > CLASS_MAX.cells) || cells(n.id) > CLASS_MAX.cells)) return undefined
 
   return { dir, nodes: [...nodes.values()], edges }
 }
@@ -1760,7 +1854,7 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
 
     return chart === undefined ? undefined : drawChart(chart)
   }
-  const flow = kind === 'statediagram' || kind === 'statediagram-v2' ? parseState(body) : kind === 'classdiagram' || kind === 'classdiagram-v2' ? parseClasses(body) : undefined
+  const flow = kind === 'statediagram' || kind === 'statediagram-v2' ? parseState(body) : kind === 'classdiagram' || kind === 'classdiagram-v2' ? parseClasses(body) : kind === 'erdiagram' ? parseEr(body) : undefined
   if (flow !== undefined) return drawFlow(flow)
 
   return undefined

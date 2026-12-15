@@ -2059,7 +2059,7 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
 
   // Not a flowchart this draws: the block is code, as written (the fence lines left out), like any block.
   const bad = [
-    block('erDiagram', 'A ||--o{ B : has'), // another diagram
+    block('gantt', 'title t'), // another diagram
     block('flowchart TD', 'subgraph one', 'A --> B', 'end'), // a subgraph
     block('flowchart TD', 'A --> B', 'style A fill:#f00'), // a style
     block('flowchart TD', 'A --> B', 'classDef x fill:#f00'),
@@ -2531,6 +2531,89 @@ test('/ecm copy card rendered: a mermaid xychart is drawn as the bar or line cha
   expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('xychart-beta', 'x-axis [a]', 'bar [1]')))).toBe(true)
+})
+
+test('/ecm copy card rendered: a mermaid entity diagram is drawn as entity boxes and relations; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const boxes = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 0).map(s => s[1] as number[][])
+  const span = (ps: number[][], axis: 0 | 1) => [Math.min(...ps.map(q => q[axis]!)), Math.max(...ps.map(q => q[axis]!))] as const
+  const dashes = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 9)
+  const rings = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'f' && s[2] === 10) // the circle of a zero, in the card's colour
+
+  // A box for each entity (its name, a line, its attributes in columns), a line for each relation with its label, a mark at each end.
+  const lines = await linesOf(block('erDiagram', '고객 ||--o{ 주문 : 주문한다', '주문 ||--|{ LINE-ITEM : "is in"', '고객 {', '  string name PK', '  string email UK "login"', '  int age', '}'))
+  expect(isDrawn(lines)).toBe(true)
+  expect(boxes(lines).length).toBe(3)
+  expect(shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 0).length).toBe(1) // under 고객's name
+  expect(text(lines)).toContain('주문한다')
+  expect(text(lines)).toContain('isin')
+  expect(text(lines)).toContain('LINE-ITEM')
+  expect(text(lines)).toContain('stringnamePK')
+  expect(text(lines)).toContain('stringemailUK"login"')
+  expect(text(lines)).toContain('intage')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '고').every(c => c[2] === 2)).toBe(true)
+  // The columns line up: the names start in one column.
+  const nameCols = ['name', 'email', 'age'].map(word => {
+    const row = lines.find(l => l.cs.map(c => c[0]).join('').includes(word) && l.cs.some(c => c[0] === 's' || c[0] === 'i'))!
+    const cs = row.cs
+    const at = cs.findIndex((_, i) => cs.slice(i, i + word.length).map(c => c[0]).join('') === word)
+
+    return cs[at]![1]
+  })
+  expect(new Set(nameCols).size).toBe(1)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The entity written first is above; each end has its mark: `||` two bars, `o{` a circle and a foot, `|{` a bar and a foot.
+  expect(span(boxes(lines)[0]!, 1)[1]).toBeLessThan(span(boxes(lines)[1]!, 1)[0])
+  expect(rings(lines).length).toBe(1) // the zero of `o{`
+  expect(dashes(lines).length).toBeGreaterThan(10)
+  const marks = await linesOf(block('erDiagram', 'A ||--|| B : x'))
+  expect(dashes(marks).length).toBeGreaterThanOrEqual(4) // two bars at each end, as lines; the line itself is one polyline
+  expect(rings(marks).length).toBe(0)
+  const zero = await linesOf(block('erDiagram', 'A |o--o| B : x', 'C }o..|{ D : y', 'E }|--o| F : z'))
+  expect(isDrawn(zero)).toBe(true)
+  expect(rings(zero).length).toBe(4) // a circle for each zero: `|o`, `o|`, `}o`, and the `o|` of the third; `|{` and `}|` have none
+  expect(shapesOf(zero).filter(s => s[0] === 'l' && s[5] === 9 && s[1] !== s[3] && s[2] !== s[4]).length).toBeGreaterThanOrEqual(6) // the feet's prongs
+  // `..` is dotted (dashes in place of the line); `direction LR` puts them in a row, the marks and the label with room between.
+  const lr = await linesOf(block('erDiagram', 'direction LR', 'A ||--o{ B : has', 'B }|..|| C : in'))
+  expect(isDrawn(lr)).toBe(true)
+  expect(span(boxes(lr)[0]!, 0)[1]).toBeLessThan(span(boxes(lr)[1]!, 0)[0])
+  expect(span(boxes(lr)[1]!, 0)[1]).toBeLessThan(span(boxes(lr)[2]!, 0)[0])
+  expect(span(boxes(lr)[0]!, 0)[1] + 6 + 3).toBeLessThanOrEqual(span(boxes(lr)[1]!, 0)[0] + 1)
+  // An entity named only, by a relation or alone; a comment; the case of the words.
+  const alone = await linesOf(block('ErDiagram', '%% c', 'LONE', 'A ||--o{ B : x'))
+  expect(boxes(alone).length).toBe(3)
+
+  // What is not drawn stays code, as written: an alias, a name in quotes, words in place of marks, a relation with no label or no
+  // spaces, a relation to itself, styles, other keys, a comment without quotes, a long attribute, many attributes, entities, nothing.
+  const bad = [
+    block('erDiagram', 'p[Person] ||--o{ O : x'),
+    block('erDiagram', '"A B" ||--o{ O : x'),
+    block('erDiagram', 'A one or more to zero or one B : x'),
+    block('erDiagram', 'A ||--o{ B'),
+    block('erDiagram', 'A ||--o{ B :'),
+    block('erDiagram', 'A||--o{B : x'),
+    block('erDiagram', 'A ||--o{ A : x'),
+    block('erDiagram', 'A ||--o{ B : x', 'style A fill:#f00'),
+    block('erDiagram', 'A ||--o{ B : x', 'classDef c fill:#f00'),
+    block('erDiagram', 'A {', '  int id XX', '}'),
+    block('erDiagram', 'A {', '  int id PK a comment', '}'),
+    block('erDiagram', 'A {', '  int', '}'),
+    block('erDiagram', 'A {', '  ' + 'int ' + 'x'.repeat(40), '}'),
+    block('erDiagram', 'A {', ...Array.from({ length: 13 }, (_, i) => `  int a${i}`), '}'),
+    block('erDiagram', 'A {', '  int id'),
+    block('erDiagram', 'A {', '}', 'A {', '}'),
+    block('erDiagram', ...Array.from({ length: 25 }, (_, i) => `E${i} ||--o{ E${i + 1} : x`)),
+    block('erDiagram', 'direction LR', ...Array.from({ length: 6 }, (_, i) => `ENTITY_NUMBER_${i} ||--o{ ENTITY_NUMBER_${i + 1} : relation`)), // wider than the card
+    block('erDiagram'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[3]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['erDiagram', 'A||--o{B'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('classDiagram', 'A --> B')))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('erDiagram', 'A ||--o{ B : x')))).toBe(true)
 })
 
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
