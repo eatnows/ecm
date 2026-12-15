@@ -2089,3 +2089,64 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
   expect(files.get('/tmp/ecm-c/card.js')).toContain("k === 'f'")
   expect(isCode(await linesOf('```js\nflowchart TD\nA --> B\n```\n```mermaidx\nflowchart TD\nA --> B\n```'))).toBe(true)
 })
+
+// ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
+// (no toast) and its render hooks are never heard: the engine's own rows stay as they are. In a terminal session the same
+// rows are drawn as ever, and a terminal session with an app attached draws for the terminal only.
+for (const surface of ['desktop', 'vscode', 'mobile', null] as const) {
+  test(`ecm does nothing on ${surface ?? 'a headless run'}, and as ever on the terminal`, async ($, on) => {
+    engineRow(on)
+    const store: Record<string, unknown> = { labels: true, bubbles: true, quote: true }
+    const seen = { registered: 0, toasts: [] as string[] }
+    on('command.register', () => {
+      seen.registered++
+
+      return { value: { command: 'ecm' } }
+    })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('store.get', (_, e) => ({ value: store[e.key] }))
+    on('ui.toast', (_, e) => {
+      seen.toasts.push(e.text)
+
+      return { value: undefined }
+    })
+    on('ui.copy', () => ({ value: { isCopied: true } }))
+    read(on)
+    const mounted = async (row: unknown) => {
+      const ui = (await $.ui.mount(row as never)) as unknown as Mounted
+      const found = {
+        texts: ((await ui.findAll({ type: 'Text' })) as unknown as { text?: string }[]).map(t => String(t.text)),
+        pictures: (await ui.findAll({ type: 'Image' })).length,
+        buttons: (await ui.findAll({ type: 'Button' })).length,
+      }
+      await ui.unmount()
+
+      return found
+    }
+    const rows = (on: 'terminal' | NonNullable<typeof surface>) => [
+      { ...USER, surface: on, viewport: { columns: 100, rows: 40 } },
+      { ...REPLY, surface: on, requestId: 'm1', viewport: { columns: 100, rows: 40 } },
+      { ...codeRow('x = 1'), surface: on },
+      { ...BAND, surface: on },
+    ]
+
+    // A session that starts off the terminal: no command, no state, no toast.
+    await $.session.start({ cwd: '/', surface, isInteractive: surface !== null })
+    expect(seen.registered).toBe(0)
+    expect(seen.toasts).toEqual([])
+    if (surface !== null) {
+      for (const row of rows(surface)) expect(await mounted(row)).toEqual({ texts: ['engine'], pictures: 0, buttons: 0 })
+    }
+
+    // Then on the terminal (bubbles are saved on): the rows are drawn, the command is there. An app
+    // that is asked for the same rows after that still gets the engine's own.
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    expect(seen.registered).toBe(1)
+    const drawn = await mounted(rows('terminal')[0])
+    expect(drawn.texts).toContain('┌') // a bubble's corner
+    expect(drawn.texts).toContain('engine')
+    if (surface !== null) {
+      for (const row of rows(surface)) expect(await mounted(row)).toEqual({ texts: ['engine'], pictures: 0, buttons: 0 })
+    }
+  })
+}

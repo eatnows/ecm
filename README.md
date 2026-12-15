@@ -222,6 +222,9 @@ Three constants in `hooks/register.tsx` are not commands:
 Pictures need a terminal Claude Code knows can draw them: Ghostty and kitty, iTerm2 3.5+ in fullscreen rendering, or
 tmux with `allow-passthrough`. Elsewhere you get a text stand-in with the file name and size, and how to open the file.
 
+ecm is for the terminal only. On Claude Desktop, in an editor extension, on a phone or in a headless (`-p`) run it registers no
+command, shows no toast and changes no row: the engine draws as it would without the mod.
+
 **Herdr.** Herdr answers Claude Code's terminal query as `libghostty`, which Claude Code does not recognise, so pictures
 show as text even though Herdr passes them through. Start Claude Code with `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`. To set
 it for Herdr only, in `~/.zshrc`:

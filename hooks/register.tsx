@@ -2083,8 +2083,15 @@ const textKey = (text: string) => {
   return `${h.toString(36)}${text.length.toString(36)}`
 }
 
+// ecm is for the terminal: it draws nothing, writes nothing and says nothing on Claude Desktop, in an editor or in a headless run.
+// Every render hook names `surface: 'terminal'` in its matcher, so a render asked for by another surface is never heard. A start
+// that is not on the terminal registers no command and starts no state, and a hook that is not asked for a surface (a tool call, a
+// submit) looks at where the session draws (`$.session.surfaces()` lists them all: a terminal session may have an app attached too).
+const inTerminal = ($: Call) => $.session.surfaces().then(surfaces => surfaces.includes('terminal'), () => false)
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
     await $.command.register({
       name: 'ecm',
       description: 'ecm mods: pictures (img, fold, unfold), labels, bubbles, quote, copy',
@@ -2110,7 +2117,8 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('tool.call', { tool: 'Read' }, ($, e, next) => {
+  on('tool.call', { tool: 'Read' }, async ($, e, next) => {
+    if (!(await inTerminal($))) return next(e)
     if (e.tool_use_id !== undefined) readPaths.set(e.tool_use_id, e.file_path)
 
     return next(e)
@@ -2215,7 +2223,7 @@ export const register: Register = on => {
     return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user|rendered|raw]')
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+  on('ui.render', { component: 'AbovePrompt', surface: 'terminal' }, async ($, e, next) => {
     const box = await read($, shown)
     if (box === null || e.props.hasSurvey) return next(e)
 
@@ -2234,7 +2242,7 @@ export const register: Register = on => {
   })
 
   // Automatic (a): a picture the model Read, under its result row.
-  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+  on('ui.render', { component: 'ToolResult', surface: 'terminal' }, async ($, e, next) => {
     const b64 = e.props.tool === 'Read' && !e.props.isErrored ? readImage(e.props.output) : undefined
     const pic = b64 === undefined ? null : await once(`r:${e.props.tool_use_id}`, () => toPng($, { base64: b64 }))
     if (pic === null) return next(e)
@@ -2252,7 +2260,7 @@ export const register: Register = on => {
   })
 
   // Automatic (a), folded: Read runs are one count line, so the group draws them.
-  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+  on('ui.render', { component: 'ToolGroup', surface: 'terminal' }, async ($, e, next) => {
     const items: Item[] = []
     for (const call of e.props.calls) {
       const b64 = call.tool === 'Read' && !call.isErrored ? readImage(call.output) : undefined
@@ -2276,7 +2284,7 @@ export const register: Register = on => {
   })
 
   // Automatic (b): picture paths in the model's text, under that block.
-  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage', surface: 'terminal' }, async ($, e, next) => {
     const paths = [...new Set(e.props.text.match(PATH) ?? [])].slice(0, MAX_PER_ROW)
     const items: Item[] = []
     for (const raw of paths) {
@@ -2302,6 +2310,7 @@ export const register: Register = on => {
 
   // What you attached to your prompt (an image pasted or dropped in): kept at the submit, shown under your message.
   on('prompt.submit', async ($, e, next) => {
+    if (!(await inTerminal($))) return next(e)
     const pics: Pic[] = []
     for (const item of e.attachments ?? []) {
       if (item.type !== 'image' || item.id === undefined || pics.length >= MAX_ATTACHED) continue
@@ -2314,7 +2323,7 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e)) // a submit never waits on a picture that would not read
 
-  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'UserMessage', surface: 'terminal' }, async ($, e, next) => {
     const pics = e.props.origin.kind === 'composer' ? attached.get(e.props.text) : undefined
     if (pics === undefined) return next(e)
 
@@ -2367,7 +2376,7 @@ export const register: Register = on => {
     </Box>
   )
 
-  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'UserMessage', surface: 'terminal' }, async ($, e, next) => {
     const mode = await copyMode($)
     if (e.props.origin.kind !== 'composer' || mode === 'off' || !hasText(e.props.text) || (await yoursBubbled($, e))) return next(e)
 
@@ -2382,7 +2391,7 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage', surface: 'terminal' }, async ($, e, next) => {
     const mode = await copyMode($)
     if (e.props.isSummary === true || mode === 'off' || !hasText(e.props.text) || (await isBubbled($, e.viewport?.columns, e.props.text))) return next(e)
 
@@ -2403,7 +2412,7 @@ export const register: Register = on => {
   // (which the terminal misplaces when a block is partly scrolled off). The row is always there (blank, in the band's
   // colour, until the pointer is over the block), so nothing moves when the icon shows, and a code line as wide as the band
   // cannot be covered. The Box that holds both is the hover scope.
-  on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
+  on('ui.render', { component: 'CodeBlock', surface: 'terminal' }, async ($, e, next) => {
     if (!e.props.isClosed) return next(e)
 
     const mode = await copyMode($)
@@ -2443,7 +2452,7 @@ export const register: Register = on => {
   // labels hook (so the line is leftmost and the label follows it). With a bubble drawn there is no
   // line here: Claude's bubble has the same bar as its left edge instead. A block with no text
   // (blank, or a summary) is not a reply to mark.
-  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage', surface: 'terminal' }, async ($, e, next) => {
     if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, quote)) || (await isBubbled($, e.viewport?.columns, e.props.text))) return next(e)
 
     const ui = $.ui.resolve(e)
@@ -2461,7 +2470,7 @@ export const register: Register = on => {
   // Labels: tell the person's own prompts from Claude's text. Only the label is
   // added; the engine's row (`next`) is drawn as it was, text and all.
   // ponytail: fixed colours and words; a userConfig option if anyone asks.
-  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'UserMessage', surface: 'terminal' }, async ($, e, next) => {
     // Only what the person typed: not a notification, another session or a trigger.
     if (!isTyped(e.props.origin.kind, e.props.text) || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns))) return next(e)
 
@@ -2477,7 +2486,7 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage', surface: 'terminal' }, async ($, e, next) => {
     if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, labels)) || (await isBubbled($, e.viewport?.columns, e.props.text))) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
@@ -2503,7 +2512,7 @@ export const register: Register = on => {
   // beside it (an engine node may not sit under a Box with a `width`): from its text, up to the
   // whole width the terminal gives, less a cell of margin. A short text gives a small bubble, a
   // long one fills the screen.
-  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'UserMessage', surface: 'terminal' }, async ($, e, next) => {
     if (!isTyped(e.props.origin.kind, e.props.text) || !(await read($, bubbles))) return next(e)
     // Too narrow for a bubble to be anything but a column of wrapped words.
     if ((e.viewport?.columns ?? 100) < MIN_BUBBLE_COLUMNS) return next(e)
@@ -2523,7 +2532,7 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage', surface: 'terminal' }, async ($, e, next) => {
     if (e.props.isSummary === true || !hasText(e.props.text) || !(await read($, bubbles))) return next(e)
 
     const ui = $.ui.resolve(e)

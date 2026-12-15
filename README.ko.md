@@ -206,6 +206,9 @@ Cmd+V 는 터미널이 글자만 붙여넣는 키라 이미지가 가지 않고,
 그림은 Claude Code 가 그릴 수 있다고 아는 터미널이 필요합니다: Ghostty, kitty, 전체화면 렌더링의 iTerm2 3.5+, `allow-passthrough` 를 켠 tmux.
 그 밖에서는 파일 이름과 크기, 여는 방법이 적힌 대체 글자가 나옵니다.
 
+ecm 은 터미널에서만 동작합니다. Claude Desktop, 에디터 확장, 휴대폰, 헤드리스(`-p`) 실행에서는 명령을 등록하지 않고 토스트도 띄우지 않으며
+어떤 줄도 바꾸지 않습니다: 엔진이 모드 없이 그리는 그대로입니다.
+
 **Herdr.** Herdr 는 Claude Code 의 터미널 질의에 `libghostty` 로 답하는데 Claude Code 가 이를 알아보지 못해, Herdr 가 그림을 전달해 주는데도 글자로만
 나옵니다. `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` 로 Claude Code 를 시작하세요. Herdr 에서만 켜려면 `~/.zshrc` 에:
 
