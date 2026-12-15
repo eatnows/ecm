@@ -311,7 +311,7 @@ sits at the line's far end). Hangul labels are two cells wide as everywhere.
 
 Anything else is drawn as code, as written: a subgraph in a subgraph, an arrow to a subgraph, a node in two subgraphs, a frame that would take in a node that is not in it (a node on a layer between the nodes of a subgraph, or a subgraph beside another that the layout interleaves), `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
 (`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
-(`mindmap`, `timeline`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
+(`timeline`, `journey`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
 `raw` mode draws every `mermaid` block as code too.
 
 ## Sequence diagrams in cards
@@ -498,6 +498,30 @@ gantt
 Anything else is drawn as code, as written: another date format, `excludes`, `includes`, `tickInterval`, `weekday`, `todayMarker`,
 `click`, `milestone`, `until`, `after` several tasks, a length in hours, minutes or months, a first task with no start, a task that ends
 before it starts, an `after` a task not yet written, more than 30 tasks, 8 sections or 3660 days.
+
+## Mind maps in cards
+
+A `mermaid` block whose first line is `mindmap` is drawn as a tree from left to right: the root at the left, a box for each node, a line
+from a node to each of its children, each branch (a node of the root) in a colour of its own. The tree is read from the indentation.
+
+````markdown
+```mermaid
+mindmap
+  root((Plan))
+    Ideas
+      A quick one
+    Work[Tasks]
+      Write<br/>it up
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| The first line under `mindmap` | The root; the nodes indented more are its descendants (up to 5 levels, 40 nodes). |
+| `text` · `id[text]` · `id(text)` · `id((text))` | A node: rounded, square, rounded, a circle. `<br>` is a line break; a long text is wrapped (up to 3 lines). |
+
+Anything else is drawn as code, as written: a second root, `::icon(…)`, `:::class`, the other shapes (`))bang((`, `)cloud(`, `{{hexagon}}`),
+markdown strings, a map wider than the card (wide levels of text are wrapped first).
 
 ## Known limits
 

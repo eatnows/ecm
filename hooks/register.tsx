@@ -1183,6 +1183,131 @@ const cardGantt = (body: string[]): Card['lines'] | undefined => {
   return finish()
 }
 
+// A mind map: a fenced block whose first line is `mindmap`, drawn as a tree from left to right: the root at the left, each node a box,
+// each branch (a node of the root) in a colour of its own. The tree is read from the indentation, as mermaid reads it.
+//
+//   ```mermaid
+//   mindmap
+//     root((Plan))              the first node is the root; the nodes under it are indented more
+//       Ideas                   a text, or id[square], id(rounded), id((circle)); `<br>` is a line break
+//         Quick one
+//       Work
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (a second root, `::icon(…)` and `:::class`, the other shapes (`))bang((`,
+// `)cloud(`, `{{hexagon}}`), markdown strings, more than 40 nodes or 5 levels, a text of more than three lines, a map wider than the card).
+type MindNode = { text: string; shape: BoxKind; kids: MindNode[] }
+const MIND_MAX = { nodes: 40, depth: 5, lines: 3 }
+const MIND_COLORS = [1, 2, 4, 5, 6, 3] // a branch's colour in the chart palette
+
+const parseMindmap = (body: string[]): MindNode | undefined => {
+  const lines = body.filter(line => line.trim() !== '' && !line.trim().startsWith('%%'))
+  if (!/^mindmap$/i.test((lines[0] ?? '').trim())) return undefined
+  let root: MindNode | undefined
+  const stack: { indent: number; node: MindNode }[] = []
+  let count = 0
+  for (const raw of lines.slice(1)) {
+    const t = raw.trim()
+    const indent = raw.length - raw.trimStart().length
+    if (t.includes('::') || t.includes('`') || /^[\p{L}\p{N}_]*[){]/u.test(t)) return undefined
+    const shaped = /^[\p{L}\p{N}_]*(\(\(|\(|\[)(.+?)(\)\)|\)|\])$/u.exec(t)
+    let shape: BoxKind = 'round'
+    let text = t
+    if (shaped !== null) {
+      const kind = { '((': ['circle', '))'], '(': ['round', ')'], '[': ['rect', ']'] }[shaped[1]!] as [BoxKind, string]
+      if (shaped[3] !== kind[1] || /^[[({/\\]/.test(shaped[2]!)) return undefined
+      shape = kind[0]
+      text = shaped[2]!
+    }
+    text = words(text.replace(/^"(.*)"$/s, '$1'))
+    if (text === '') return undefined
+    const node: MindNode = { text, shape, kids: [] }
+    while (stack.length > 0 && stack.at(-1)!.indent >= indent) stack.pop()
+    if (stack.length === 0) {
+      if (root !== undefined) return undefined
+      root = node
+    } else stack.at(-1)!.node.kids.push(node)
+    stack.push({ indent, node })
+    if (stack.length > MIND_MAX.depth + 1 || ++count > MIND_MAX.nodes) return undefined
+  }
+
+  return root
+}
+
+// The lines of the card for a mind map (see `MindNode`), or undefined when it is not one this draws or does not fit the card.
+const cardMindmap = (body: string[]): Card['lines'] | undefined => {
+  const root = parseMindmap(body)
+  if (root === undefined) return undefined
+  type Placed = { node: MindNode; depth: number; branch: number; text: string[]; w: number; h: number; top: number; x: number; kids: Placed[] }
+
+  // A long text is wrapped (to 20, then 14, then 10 cells) when the map is wider than the card.
+  for (const room of [20, 14, 10]) {
+    let broken = false
+    const walk = (node: MindNode, depth: number, branch: number): Placed => {
+      const text = wrapLabel(node.text, room)
+      if (text.length > MIND_MAX.lines) broken = true
+      const w = boxWidth(node.shape, Math.max(1, ...text.map(cells)), text.length)
+      const placed: Placed = { node, depth, branch, text, w, h: text.length + 2, top: 0, x: 0, kids: [] }
+      placed.kids = node.kids.map((kid, i) => walk(kid, depth + 1, depth === 0 ? i : branch))
+
+      return placed
+    }
+    const tree = walk(root, 0, 0)
+    if (broken) return undefined
+    const all: Placed[] = []
+    const collect = (p: Placed) => {
+      all.push(p)
+      p.kids.forEach(collect)
+    }
+    collect(tree)
+    // Columns: one for each level, as wide as its widest box, four cells between.
+    const depth = Math.max(...all.map(p => p.depth))
+    const colW = Array.from({ length: depth + 1 }, (_, d) => Math.max(...all.filter(p => p.depth === d).map(p => p.w)))
+    const colX = colW.reduce<number[]>((xs, w, d) => (d === 0 ? [0] : [...xs, xs[d - 1]! + colW[d - 1]! + 4]), [])
+    if (colX[depth]! + colW[depth]! > CARD_COLS) continue
+    // Rows: a leaf takes a slot (the tallest box and a blank line), a parent is centred on its children's middles.
+    const slot = Math.max(...all.map(p => p.h)) + 1
+    let cursor = 0
+    const place = (p: Placed) => {
+      p.x = colX[p.depth]!
+      if (p.kids.length === 0) {
+        p.top = cursor
+        cursor += slot
+
+        return
+      }
+      p.kids.forEach(place)
+      const [a, b] = [p.kids[0]!, p.kids.at(-1)!]
+      p.top = Math.round((a.top + a.h / 2 + b.top + b.h / 2) / 2 - p.h / 2)
+    }
+    place(tree)
+    const low = Math.min(...all.map(p => p.top))
+    for (const p of all) p.top -= low
+    const rows = Math.max(...all.map(p => p.top + p.h)) + 1
+    if (rows > FLOW_MAX.rows) return undefined
+
+    const { shapes, put, fit, finish } = canvas()
+    const colorOf = (p: Placed) => (p.depth === 0 ? 0 : MIND_COLORS[p.branch % MIND_COLORS.length]!)
+    for (const p of all) {
+      const mid = p.top + p.h / 2
+      for (const kid of p.kids) {
+        const spine = colX[p.depth + 1]! - 2
+        const line = [[p.x + p.w - 0.5, mid], [spine, mid], [spine, kid.top + kid.h / 2], [kid.x + 0.5, kid.top + kid.h / 2]].filter((pt, i, pts) => i === 0 || pt[0] !== pts[i - 1]![0] || pt[1] !== pts[i - 1]![1])
+        shapes.push(['p', line, colorOf(kid), 1.3])
+      }
+    }
+    for (const p of all) {
+      shapes.push(['p', boxShape(p.node.shape, p.x, p.top, p.w, p.h), colorOf(p), 1.3])
+      p.text.forEach((text, i) => put(p.top + 1 + i, p.x + Math.floor((p.w - cells(text)) / 2), text))
+    }
+    fit(rows)
+
+    return finish()
+  }
+
+  return undefined
+}
+
 // A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
 // LR, RL or BT; TB when left out), drawn as boxes and arrows. mermaid itself is not used: this reads the small part of its syntax below.
 //
@@ -1194,7 +1319,7 @@ const cardGantt = (body: string[]): Card['lines'] | undefined => {
 //   ```
 //
 // Anything else is not drawn: the block stays code, as written (subgraph, style, classDef, click, `&`, `-- text -->`, other shapes
-// and arrows, an edge from a node to itself, other diagrams such as mindmap, more than 24 nodes or 40 arrows, a label of more
+// and arrows, an edge from a node to itself, other diagrams such as timeline, more than 24 nodes or 40 arrows, a label of more
 // than four lines, a chart that does not fit the card's width). The layout is plain layers: a node's layer is its longest path from a
 // start (an arrow that closes a loop points back), the order in a layer is swept to cut crossings, and an arrow leaves a node's middle,
 // runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
@@ -1653,6 +1778,15 @@ const parseEr = (body: string[]): Flow | undefined => {
   return { dir, nodes: [...nodes.values()], edges }
 }
 
+// The width of a box for text of `tw` cells over `lines` lines: a diamond and a circle are wider than their text so that the text sits
+// inside the slanted or curved lines.
+const boxWidth = (shape: BoxKind, tw: number, lines: number) => {
+  const half = (lines + 1) / 2
+  const d = lines / 2 - 0.1
+
+  return shape === 'diamond' ? Math.ceil((tw + 1) / (1 - d / half)) + 1 : shape === 'circle' ? Math.ceil((tw + 1.5) / Math.sqrt(1 - (d / half) ** 2)) + 1 : tw + 4
+}
+
 // An item of the layout: a node (the first ones, as the block lists them) or the point where a long arrow passes a layer. Its box is
 // `w` by `h` cells, `b` its place across the layers.
 type FlowItem = { text: string[]; shape: FlowShape; w: number; h: number; layer: number; b: number; cut?: number[] } // cut: the lines of a class box, under its text line k
@@ -1692,14 +1826,8 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     }
     const text = wrapLabel(node.label, horiz ? FLOW_MAX.room - 6 : FLOW_MAX.room)
     if (text.length > FLOW_MAX.lines) return undefined
-    const tw = Math.max(1, ...text.map(cells))
+    const w = boxWidth(node.shape, Math.max(1, ...text.map(cells)), text.length)
     const h = text.length + 2
-    const half = (h - 1) / 2
-    const d = text.length / 2 - 0.1
-    const w =
-      node.shape === 'diamond' ? Math.ceil((tw + 1) / (1 - d / half)) + 1
-      : node.shape === 'circle' ? Math.ceil((tw + 1.5) / Math.sqrt(1 - (d / half) ** 2)) + 1
-      : tw + 4
     // A column chart's boxes and lines sit on whole cells, so that two lines meet without a step: every width is even.
     items.push({ text, shape: node.shape, w: horiz ? w : w + (w % 2), h, layer: 0, b: 0 })
   }
@@ -2227,6 +2355,7 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
   if (kind === 'sequencediagram') return cardSeq(body)
   if (kind === 'flowchart' || kind === 'graph') return cardFlow(body)
   if (kind === 'gantt') return cardGantt(body)
+  if (kind === 'mindmap') return cardMindmap(body)
   if (kind === 'pie' || kind === 'xychart-beta' || kind === 'xychart') {
     const chart = kind === 'pie' ? parsePie(body) : parseXY(body)
 

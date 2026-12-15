@@ -2986,6 +2986,84 @@ test('/ecm copy card rendered: a mermaid gantt is drawn as bars on a time line; 
   expect(isCode(await linesOf(block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 3d')))).toBe(true)
 })
 
+test('/ecm copy card rendered: a mermaid mindmap is drawn as a tree of boxes from left to right; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  type Box = { l: number; r: number; t: number; b: number; color: number; points: number }
+  const boxes = (lines: CardLine[]): Box[] =>
+    shapesOf(lines).filter(s => s[0] === 'p' && (s[1] as number[][]).length >= 5 && (s[1] as number[][]).at(0)![0] === (s[1] as number[][]).at(-1)![0] && (s[1] as number[][]).at(0)![1] === (s[1] as number[][]).at(-1)![1]).map(s => {
+      const ps = s[1] as number[][]
+
+      return { l: Math.min(...ps.map(q => q[0]!)), r: Math.max(...ps.map(q => q[0]!)), t: Math.min(...ps.map(q => q[1]!)), b: Math.max(...ps.map(q => q[1]!)), color: s[2] as number, points: ps.length }
+    })
+  const links = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'p' && (s[1] as number[][]).length <= 4)
+
+  // A box for each node (the root a circle, the others rounded unless written square), a level to a column, a line from a node to each
+  // of its children; a branch in a colour of its own, the root in the first; a parent centred on its children.
+  const lines = await linesOf(block('mindmap', '  root((마인드맵))', '    기원', '      긴 역사', '      대중화', '        토니 부잔', '    연구', '      효과와<br/>특징', '    도구[상자]', '      종이와 펜'))
+  expect(isDrawn(lines)).toBe(true)
+  const bs = boxes(lines) // in the order written
+  expect(bs.length).toBe(9)
+  expect(bs.map(b => b.points)).toEqual([33, 21, 21, 21, 21, 21, 21, 5, 21]) // a circle, rounded, one written square (`도구[상자]`)
+  expect(bs[0]!.color).toBe(0) // the root
+  expect(bs[1]!.color).toBe(bs[2]!.color) // a branch: one colour
+  expect(bs[1]!.color).toBe(bs[4]!.color)
+  expect(new Set([bs[1]!.color, bs[5]!.color, bs[7]!.color]).size).toBe(3) // each branch its own
+  expect(bs[1]!.l).toBeGreaterThan(bs[0]!.r)
+  expect(bs[2]!.l).toBeGreaterThan(bs[1]!.r)
+  expect(bs[4]!.l).toBeGreaterThan(bs[3]!.r) // 토니 부잔 under 대중화: a level further right
+  expect(bs[1]!.l).toBe(bs[5]!.l) // the same level, the same column
+  const mid = (b: Box) => (b.t + b.b) / 2
+  expect(Math.abs(mid(bs[1]!) - (mid(bs[2]!) + mid(bs[3]!)) / 2)).toBeLessThanOrEqual(0.5) // a parent is centred on its children
+  expect(bs.every((b, i) => bs.every((c, j) => i >= j || b.r < c.l || c.r < b.l || b.b < c.t || c.b < b.t))).toBe(true) // none over another
+  expect(links(lines).length).toBe(8) // a line to each node but the root
+  expect(text(lines)).toContain('마인드맵')
+  const rowOf = (word: string) => lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+  expect(rowOf('특징')).toBe(rowOf('효과와') + 1) // `<br/>` breaks the line
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '마').every(c => c[2] === 2)).toBe(true)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The root alone is a map; a plain root; other indentation (tabs, steps of one); id[…] and id(…); the case of the words.
+  expect(isDrawn(await linesOf(block('mindmap', 'root')))).toBe(true)
+  const plain = await linesOf(block('MindMap', '%% c', 'R', ' a', ' b', '  c', ' d(rounded)'))
+  expect(isDrawn(plain)).toBe(true)
+  expect(boxes(plain).length).toBe(5)
+  expect(text(plain)).toContain('rounded')
+  expect(text(plain)).not.toContain('d(')
+  // A long text is wrapped (20, then 14, then 10 cells) when the map would be wider than the card.
+  const wide = await linesOf(block('mindmap', 'root', '  aaaa bbbb cccc dddd', '    eeee ffff gggg hhhh', '      iiii jjjj kkkk llll'))
+  expect(isDrawn(wide)).toBe(true)
+  expect(text(wide)).toContain('aaaabbbb') // cut into two lines of 9
+  expect(wide.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+
+  // What is not drawn stays code, as written: a second root, an icon, a class, the other shapes, a markdown string, five levels under
+  // the root, forty nodes, a text of four lines, a map wider than the card, nothing in it.
+  const bad = [
+    block('mindmap', 'a', 'b'),
+    block('mindmap', '  root', '    a::icon(fa fa-book)'),
+    block('mindmap', '  root', '    a', '    ::icon(fa fa-book)'),
+    block('mindmap', '  root', '    a:::urgent'),
+    block('mindmap', '  root', '    a))bang(('),
+    block('mindmap', '  root', '    a)cloud('),
+    block('mindmap', '  root', '    a{{hexagon}}'),
+    block('mindmap', '  root', '    a([stadium])'),
+    block('mindmap', '  root', '    "`**bold** text`"'),
+    block('mindmap', '  root', '    a((b]'),
+    block('mindmap', 'r', ' a', '  b', '   c', '    d', '     e', '      f'),
+    block('mindmap', 'r', ...Array.from({ length: 40 }, (_, i) => ` n${i}`)),
+    block('mindmap', 'r', ' 1<br>2<br>3<br>4'),
+    block('mindmap', 'r', ' ' + 'x'.repeat(100)), // five lines
+    block('mindmap', ...['', ' ', '  ', '   ', '    ', '     '].map((pad, i) => `${pad}${'a'.repeat(9)} ${'b'.repeat(9)}${i}`.replace(/^(\s*)/, '$1'))), // six levels of two lines: wider than the card
+    block('mindmap'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['mindmap', 'a', 'b'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  expect(isDrawn(await linesOf(block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 3d')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('mindmap', 'root', ' a')))).toBe(true)
+})
+
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
 // (no toast) and its render hooks are never heard: the engine's own rows stay as they are. In a terminal session the same
 // rows are drawn as ever, and a terminal session with an app attached draws for the terminal only.
