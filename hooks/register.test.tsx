@@ -1377,6 +1377,108 @@ test('a picture of many pixels and few bytes is drawn smaller; the size shown an
   expect(w.toasts.some(t => /not a picture/.test(t))).toBe(false)
 })
 
+test('a picture\'s zoom opens a pane with the picture large, its whole size and three buttons; where the pane is not drawn, the Preview app', async ($, on) => {
+  engineRow(on)
+  const w = copyWorld(on)
+  on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
+  const ran: (readonly string[])[] = []
+  let openExit = 0
+  on('process.run', (_, e) => {
+    ran.push(e.argv)
+
+    return { value: { exitCode: e.argv[0] === 'open' ? openExit : 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/ecm-z\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } as never }
+  })
+  const written: string[] = []
+  on('fs.write', (_, e) => {
+    written.push(e.path)
+
+    return { value: undefined }
+  })
+  on('fs.remove', () => ({ value: undefined }))
+  const opened: Record<string, unknown>[] = []
+  const closed: string[] = []
+  let placed = true
+  on('ui.open', (_, e) => {
+    opened.push(e as unknown as Record<string, unknown>)
+
+    return { value: placed ? { isPlaced: true } : { isPlaced: false, reason: 'narrow' } }
+  })
+  on('ui.close', (_, e) => {
+    closed.push(e.id)
+
+    return { value: undefined }
+  })
+  read(on, sizedPng(2000, 1000))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const PANE = { plugin: 'ecm', surface: 'terminal', component: 'Pane', requestId: 'ecm-zoom', props: { title: 'x', isFocused: true, bodyColumns: 200, placement: 'full', scroll: { offset: 0, bodyRows: 52 } } }
+
+  // Nothing yet to zoom; the pane draws nothing of its own then (the engine's answer stands).
+  expect((await runEcm($, 'zoom')).text).toBe('no picture seen yet')
+  const idle = (await $.ui.mount(PANE as never)) as unknown as Mounted
+  expect((await idle.findAll({ type: 'Button' })).length).toBe(0)
+  await idle.unmount()
+
+  // A picture the model Read has a `zoom` beside its copy icon (hidden until the pointer is on the picture). A press opens the pane,
+  // asked for the whole window, with the keyboard and Escape to close it.
+  const ui = (await $.ui.mount(RESULT as never)) as unknown as Mounted
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.props.label === 'zoom')).toBe(true)
+  await ui.press({ key: 'zoom:r:toolu_f' })
+  expect(opened.length).toBe(1)
+  expect(opened[0]).toMatchObject({ id: 'ecm-zoom', title: 'image', focus: true, closeOnEscape: true, placement: 'full' })
+  expect(closed).toEqual([])
+  await ui.unmount()
+
+  // The pane: the name and the whole size, the picture drawn as large as the pane lets it be (the longest side is shrunk for the
+  // screen, 1800 px at most, and made to fill the box: 200 columns by 50 rows), Open original, Copy and Close.
+  const pane = (await $.ui.mount(PANE as never)) as unknown as Mounted
+  expect((await pane.findAll({ type: 'Text' })).some(t => (t as unknown as { text: string }).text === 'image 800x400')).toBe(true)
+  const image = (await pane.findAll({ type: 'Image' }))[0]!
+  expect(image.props.columns).toBe(200)
+  expect(image.props.rows).toBe(50)
+  expect(((image.props.source as { png: string }).png.length)).toBeGreaterThan(100)
+  expect((await pane.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['Open original [o]', 'Copy [c]', 'Close [x]'])
+  await pane.press({ key: 'zoom-close' })
+  expect(closed).toEqual(['ecm-zoom'])
+  // Open original: a picture with no file is written to a temp folder and opened in the app; one from a file opens that file.
+  await pane.press({ key: 'zoom-open' })
+  expect(written).toContain('/tmp/ecm-z/image.png')
+  expect(ran.some(argv => argv[0] === 'open' && argv[1] === '/tmp/ecm-z/image.png')).toBe(true)
+  await pane.press({ key: 'zoom-copy' })
+  expect(w.toasts.at(-1)).toBe('copied image: paste it in the prompt with Ctrl+V')
+  await pane.unmount()
+  await runEcm($, 'img /x/a.png')
+  expect((await runEcm($, 'zoom')).text).toBe('zoom: Esc or x closes it')
+  expect(opened.at(-1)).toMatchObject({ id: 'ecm-zoom', title: 'a.png' })
+  const filePane = (await $.ui.mount(PANE as never)) as unknown as Mounted
+  await filePane.press({ key: 'zoom-open' })
+  expect(ran.some(argv => argv[0] === 'open' && argv[1] === '/x/a.png')).toBe(true)
+  await filePane.unmount()
+  expect((await runEcm($, 'zoom close')).text).toBe('zoom closed')
+  expect(closed.at(-1)).toBe('ecm-zoom')
+
+  // Another picture replaces the first in the same pane (the same id is opened again).
+  const count = opened.length
+  await runEcm($, 'img /x/b.png')
+  await runEcm($, 'zoom')
+  expect(opened.length).toBe(count + 1)
+  expect(opened.at(-1)).toMatchObject({ id: 'ecm-zoom', title: 'b.png' })
+
+  // Where the pane is not drawn (it waits undrawn), it is closed again and the picture opens in the Preview app, whose window ⌘W closes.
+  placed = false
+  ran.length = 0
+  closed.length = 0
+  const again = (await $.ui.mount(RESULT as never)) as unknown as Mounted
+  await again.press({ key: 'zoom:r:toolu_f' })
+  expect(closed).toEqual(['ecm-zoom'])
+  expect(ran.some(argv => argv[0] === 'open')).toBe(true)
+  expect(w.toasts.at(-1)).toMatch(/^zoom: opened /)
+  // And where `open` is not there (off macOS), it says so.
+  openExit = 1
+  await again.press({ key: 'zoom:r:toolu_f' })
+  expect(w.toasts.at(-1)).toMatch(/could not open the picture/)
+  await again.unmount()
+})
+
 test('/ecm img with no argument says how to use it and what is pinned; there is no /img command', async ($, on) => {
   const registered: string[] = []
   on('command.register', (_, e) => {

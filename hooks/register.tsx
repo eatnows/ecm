@@ -14,6 +14,11 @@ const DEFAULT_COPY_GLYPH = '⿻'
 const shown = atom({ plugin: 'ecm', key: 'shown' } as const, null, {
   shape: 'shown-3',
 })
+// The picture the zoom pane shows (a click on a picture's `zoom`, /ecm zoom), and the pane's id.
+const ZOOM_ID = 'ecm-zoom'
+const zoomed = atom({ plugin: 'ecm', key: 'zoomed' } as const, null, {
+  shape: 'zoomed-1',
+})
 // Which pictures are folded, by key; '*' is every picture not named. Absent: open.
 // Whether `you` / `claude` labels are drawn. Off by default; /ecm labels on|off.
 // Also kept in $.store, which outlives the session: $.state alone would start
@@ -166,7 +171,7 @@ const isFolded = (rec: Record<string, boolean>, key: string) => rec[key] ?? rec[
 const toggle = ($: Call, key: string) =>
   update($, folded, rec => ({ ...rec, [key]: !isFolded(rec, key) }))
 
-type Item = { key: string; pic: Pic; path?: string; hotkey?: string; copyHotkey?: string }
+type Item = { key: string; pic: Pic; path?: string; hotkey?: string; copyHotkey?: string; zoomHotkey?: string }
 type Elements = ReturnType<Call['ui']['resolve']>
 
 // Each picture is a button line (name, size, what a press does) and, unless it
@@ -182,7 +187,7 @@ const pictureRows = (
   mode: CopyMode,
   iconText: string,
 ) =>
-  items.map(({ key, pic, path, hotkey, copyHotkey }) => {
+  items.map(({ key, pic, path, hotkey, copyHotkey, zoomHotkey }) => {
     const isOpen = !isFolded(rec, key)
     const fit = fitCells(pic, columns, maxRows)
     const name = path === undefined ? 'image' : path.split('/').pop()
@@ -193,6 +198,9 @@ const pictureRows = (
     const copyKeys = copyHotkey === undefined ? {} : { hotkey: copyHotkey }
     // The icon alone: where it sits (by a message, a code block, a picture) says what it copies.
     const copyLabel = iconText
+    const zoomKeys = zoomHotkey === undefined ? {} : { hotkey: zoomHotkey }
+    // `zoom` is a word, not a glyph: no font to guess; it goes where the copy icon goes (a picture is not a Button that can be pressed).
+    const zoomButton = <Button key={`zoom:${key}`} label="zoom" plain dimColor onPress={() => zoomIn($, pic, path)} {...zoomKeys} />
     const copyButton = (
       <Button
         key={`copy-image:${key}`}
@@ -214,6 +222,7 @@ const pictureRows = (
         <Box gap={1}>
           <Button key={`fold:${key}`} label={label} onPress={() => toggle($, key)} {...keys} />
           {mode === 'always' ? copyButton : null}
+          {mode === 'always' ? zoomButton : null}
         </Box>
         {isOpen && (
           <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(path, pic)} />
@@ -221,7 +230,10 @@ const pictureRows = (
         {mode === 'hover' ? (
           <Box height={1}>
             <Box display="none" hover={{ display: 'flex' }}>
-              {copyButton}
+              <Box gap={1}>
+                {copyButton}
+                {zoomButton}
+              </Box>
             </Box>
           </Box>
         ) : null}
@@ -339,6 +351,48 @@ const fitCells = ({ width, height }: Pic, maxCols: number, maxRows: number) => {
     columns: Math.max(1, Math.round((width / CELL_W) * scale)),
     rows: Math.max(1, Math.round((height / CELL_H) * scale)),
   }
+}
+
+// Cells for a picture in a box, as large as the box lets it be, keeping its aspect (a small picture is made larger).
+const fillCells = ({ width, height }: Pic, maxCols: number, maxRows: number) => {
+  const scale = Math.min(maxCols / (width / CELL_W), maxRows / (height / CELL_H))
+
+  return {
+    columns: Math.min(255, Math.max(1, Math.round((width / CELL_W) * scale))),
+    rows: Math.min(255, Math.max(1, Math.round((height / CELL_H) * scale))),
+  }
+}
+
+// The picture as it was in the Preview app (macOS): its file when it has one, else a PNG of it in a temp folder (left there: the app
+// reads it later). Closed with ⌘W.
+const openOriginal = async ($: Call, pic: Pic, path?: string): Promise<string> => {
+  let target = path !== undefined && path.startsWith('/') && OPENABLE.test(path) ? path : undefined
+  if (target === undefined) {
+    const tmp = await $.process.run(['mktemp', '-d']).then(r => r.stdout.trim(), () => '')
+    if (tmp === '') return 'zoom: no temp folder'
+    target = `${tmp}/image.png`
+    await $.fs.write(target, { base64: (pic.full ?? pic).png }).catch(() => undefined)
+  }
+  const ran = await $.process.run(['open', target]).catch(() => null)
+
+  return ran !== null && ran.exitCode === 0 ? `zoom: opened ${target.split('/').pop()}` : 'zoom: could not open the picture (needs macOS `open`)'
+}
+
+// Shows a picture large: in the zoom pane (a press or a command is the person's ask, so it is placed at any width, the whole window when
+// the terminal can give it); where the pane is not drawn, in the Preview app instead. One pane: another picture replaces the picture.
+const zoomIn = async ($: Call, pic: Pic, path?: string): Promise<string> => {
+  const say = (message: string) => {
+    $.ui.toast(message)
+
+    return message
+  }
+  await update($, zoomed, () => ({ ...pic, ...(path === undefined ? {} : { path }) }))
+  const opened = await $.ui.open({ id: ZOOM_ID, title: path === undefined ? 'image' : path.split('/').pop()!, focus: true, closeOnEscape: true, placement: 'full' }).catch(() => null)
+  if (opened !== null && opened.isPlaced) return 'zoom'
+  // Not drawn (waiting undrawn, or no surface): do not leave it open to appear later.
+  if (opened !== null) await $.ui.close({ id: ZOOM_ID }).catch(() => undefined)
+
+  return say(await openOriginal($, pic, path))
 }
 
 // What Read's `output` holds for a picture (BuiltinToolResults.Read, image).
@@ -2766,6 +2820,20 @@ export const register: Register = on => {
 
     if (word === 'fold' || word === 'unfold') return say(await setFold($, word === 'fold'))
     if (word === 'img') return imgCommand($, e.args.trim().slice(3).trim())
+    // /ecm zoom [close]: the picture pinned by /ecm img, else the last one drawn, large in the zoom pane.
+    if (word === 'zoom') {
+      if (rest === 'close') {
+        await $.ui.close({ id: ZOOM_ID }).catch(() => undefined)
+
+        return say('zoom closed')
+      }
+      const box = await read($, shown)
+      const pic = box ?? lastPicture
+      if (pic === null) return say('no picture seen yet')
+      const done = await zoomIn($, pic, box?.path)
+
+      return say(done === 'zoom' ? 'zoom: Esc or x closes it' : done)
+    }
     if (word === 'labels' && (rest === 'on' || rest === 'off')) {
       await setLabels($, rest === 'on')
 
@@ -2856,7 +2924,30 @@ export const register: Register = on => {
     }
     if (word === 'labels') return say(`labels are ${(await read($, labels)) ? 'on' : 'off'} (/ecm labels on|off)`)
 
-    return say('usage: /ecm img <path>|--open <path>|off | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user|rendered|raw]')
+    return say('usage: /ecm img <path>|--open <path>|off | zoom [close] | fold | unfold | labels on|off | bubbles on|off|style <name> | quote on|off | copy icons hover|always|off|glyph <c>|last|code [n]|image|card [user|rendered|raw]')
+  })
+
+  // The zoom pane: the picture as large as the pane lets it be, its name and whole size, and what to do with it.
+  on('ui.render', { component: 'Pane', requestId: ZOOM_ID, surface: 'terminal' }, async ($, e, next) => {
+    const pic = await read($, zoomed)
+    if (pic === null) return next(e)
+
+    const { Box, Text, Button, Image } = $.ui.resolve(e)
+    const whole = pic.full ?? pic
+    const fit = fillCells(pic, e.props.bodyColumns, Math.max(1, e.props.scroll.bodyRows - 2))
+    const name = pic.path === undefined ? 'image' : pic.path.split('/').pop()
+
+    return (
+      <Box flexDirection="column">
+        <Text bold>{`${name} ${whole.width}x${whole.height}`}</Text>
+        <Image source={{ png: pic.png }} columns={fit.columns} rows={fit.rows} alt={altFor(pic.path, pic)} />
+        <Box gap={2}>
+          <Button key="zoom-open" label="Open original [o]" hotkey="o" onPress={() => openOriginal($, pic, pic.path).then(message => $.ui.toast(message))} />
+          <Button key="zoom-copy" label="Copy [c]" hotkey="c" onPress={press => copyImage($, pic, press.surface)} />
+          <Button key="zoom-close" label="Close [x]" hotkey="x" onPress={() => $.ui.close({ id: ZOOM_ID })} />
+        </Box>
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'AbovePrompt', surface: 'terminal' }, async ($, e, next) => {
@@ -2867,7 +2958,7 @@ export const register: Register = on => {
     const { Box, Button } = ui
     const rec = await read($, folded)
     // The fold line and the hide button take one row between them.
-    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path, hotkey: 'f', copyHotkey: 'c' }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1), (await copyMode($)) === 'off' ? 'off' : 'always', await iconLabel($))
+    const rows = pictureRows($, ui, rec, [{ key: 'band', pic: box, path: box.path, hotkey: 'f', copyHotkey: 'c', zoomHotkey: 'z' }], e.props.bodyColumns, Math.min(MAX_ROWS, e.props.maxRows - 1), (await copyMode($)) === 'off' ? 'off' : 'always', await iconLabel($))
 
     return (
       <Box flexDirection="column">

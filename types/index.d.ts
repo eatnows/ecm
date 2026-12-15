@@ -1,9 +1,11 @@
-export type Shown = { png: string; width: number; height: number; path?: string }
+export type Shown = { png: string; width: number; height: number; path?: string; full?: { png: string; width: number; height: number } }
 
 declare module 'claude-code' {
   interface PluginState {
     ecm: {
       shown: Shaped<Shown | null>
+      // The picture the zoom pane shows.
+      zoomed: Shaped<Shown | null>
       // Folded pictures by key; '*' stands for every picture not named.
       folded: Shaped<Record<string, boolean>>
       // Whether you/claude labels are drawn; also kept in $.store across sessions.
