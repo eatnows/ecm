@@ -3064,6 +3064,58 @@ test('/ecm copy card rendered: a mermaid mindmap is drawn as a tree of boxes fro
   expect(isCode(await linesOf(block('mindmap', 'root', ' a')))).toBe(true)
 })
 
+test('/ecm copy card rendered: a mermaid journey is drawn as a bar for each task by its score; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const bars = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'r').map(s => ({ x: s[1] as number, y: s[2] as number, w: s[3] as number, color: s[5] as number }))
+
+  // A row for each task: the name, a bar as long as the score, in the colour of the score, the score and the people; a section's name,
+  // bold, over its tasks; the title over all.
+  const lines = await linesOf(block('journey', 'title 나의 하루', 'section 출근', '차 끓이기: 5: 나', '일하기: 1: 나, 고양이', 'section 퇴근', '앉기: 3', '쉬기: 4 :나'))
+  expect(isDrawn(lines)).toBe(true)
+  const bs = bars(lines)
+  expect(bs.length).toBe(4)
+  expect(bs.map(b => b.w)).toEqual([20, 4, 12, 16]) // 4 cells for each point
+  expect(bs.map(b => b.color)).toEqual([0, 3, 5, 2]) // blue, red, yellow, green (5, 1, 3, 4)
+  expect(new Set(bs.map(b => b.x)).size).toBe(1) // from one column
+  expect(bs.every((b, i) => i === 0 || b.y > bs[i - 1]!.y)).toBe(true)
+  expect(text(lines)).toContain('나의하루')
+  expect(text(lines)).toContain('차끓이기')
+  expect(text(lines)).toContain('나,고양이') // the people of a task
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '나').every(c => c[2] === 2)).toBe(true)
+  const rowOf = (word: string) => lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+  expect(rowOf('출근')).toBeLessThan(rowOf('차끓이기'))
+  expect(rowOf('일하기')).toBeLessThan(rowOf('퇴근'))
+  expect(rowOf('퇴근')).toBeLessThan(rowOf('앉기'))
+  expect(lines.some(l => l.cs.some(c => c[0] === '출' && c[3] !== undefined))).toBe(true) // a section's name is bold
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // Without a title or a section; the case of the words; a comment.
+  const plain = await linesOf(block('Journey', '%% c', 'a: 2: X', 'b: 5'))
+  expect(isDrawn(plain)).toBe(true)
+  expect(bars(plain).map(b => b.w)).toEqual([8, 20])
+
+  // What is not drawn stays code, as written: a score of 0 or 6 or none or not a number, a line that is none of these, more than 30
+  // tasks or 8 sections, nothing in it.
+  const bad = [
+    block('journey', 'a: 0: X'),
+    block('journey', 'a: 6: X'),
+    block('journey', 'a: x: X'),
+    block('journey', 'a'),
+    block('journey', 'a: 3: X', 'accTitle: t'),
+    block('journey', ...Array.from({ length: 31 }, (_, i) => `t${i}: 3: X`)),
+    block('journey', ...Array.from({ length: 9 }, (_, i) => `section s${i}\nt${i}: 3: X`)),
+    block('journey', 'title only'),
+    block('journey'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[3]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['journey', 'a'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('mindmap', 'root', ' a')))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('journey', 'a: 3: X')))).toBe(true)
+})
+
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
 // (no toast) and its render hooks are never heard: the engine's own rows stay as they are. In a terminal session the same
 // rows are drawn as ever, and a terminal session with an app attached draws for the terminal only.

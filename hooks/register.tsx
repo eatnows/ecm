@@ -1308,6 +1308,79 @@ const cardMindmap = (body: string[]): Card['lines'] | undefined => {
   return undefined
 }
 
+// A user journey: a fenced block whose first line is `journey`, drawn as a row for each task: its name, a bar as long as its score (1 to 5,
+// in the colour of the score: red, orange, yellow, green, blue), the score and who is in it; a section's name over its tasks.
+//
+//   ```mermaid
+//   journey
+//   title My day
+//   section Go to work
+//   Make tea: 5: Me          name: score: people (the people may be left out; more than one with commas)
+//   Do work: 1: Me, Cat
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (a score that is not 1 to 5, a task with no score, a line that is none of
+// these, more than 30 tasks or 8 sections, no task, a text too long for the card).
+type JourneyTask = { name: string; score: number; people: string; section: number }
+const JOURNEY_MAX = { tasks: 30, sections: 8 }
+const JOURNEY_COLORS = [3, 1, 5, 2, 0] // the colour of a score of 1 to 5
+
+const parseJourney = (body: string[]): { title: string; sections: string[]; tasks: JourneyTask[] } | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^journey$/i.test(src[0] ?? '')) return undefined
+  let title = ''
+  const sections: string[] = []
+  const tasks: JourneyTask[] = []
+  for (const line of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if ((m = /^title\s+(.+)$/i.exec(line)) !== null) title = m[1]!.trim()
+    else if ((m = /^section\s+(.+)$/i.exec(line)) !== null) sections.push(m[1]!.trim())
+    else if ((m = /^([^:]+?)\s*:\s*([1-5])\s*(?::\s*(.*))?$/.exec(line)) !== null) tasks.push({ name: m[1]!.trim(), score: +m[2]!, people: (m[3] ?? '').split(',').map(p => p.trim()).filter(p => p !== '').join(', '), section: sections.length - 1 })
+    else return undefined
+  }
+  if (tasks.length === 0 || tasks.length > JOURNEY_MAX.tasks || sections.length > JOURNEY_MAX.sections) return undefined
+
+  return { title, sections, tasks }
+}
+
+// The lines of the card for a user journey (see `JourneyTask`), or undefined when it is not one this draws or does not fit the card.
+const cardJourney = (body: string[]): Card['lines'] | undefined => {
+  const journey = parseJourney(body)
+  if (journey === undefined) return undefined
+  const { shapes, put, fit, finish } = canvas()
+  const names = Math.min(30, Math.max(...journey.tasks.map(t => cells(t.name) + 2), ...journey.sections.map(name => cells(name))))
+  const left = names + 2
+  const lines: ({ name: string } | { task: JourneyTask })[] = []
+  let section = -2
+  for (const task of journey.tasks) {
+    if (task.section !== section) {
+      section = task.section
+      if (section >= 0) lines.push({ name: journey.sections[section]! })
+    }
+    lines.push({ task })
+  }
+  const from = journey.title === '' ? 0 : 1
+  const total = from + lines.length + 1
+  if (total > FLOW_MAX.rows || left + 20 + 3 > CARD_COLS) return undefined
+  if (journey.title !== '') put(0, 0, clip(journey.title, CARD_COLS), ST_BOLD)
+  lines.forEach((entry, i) => {
+    const r = from + i
+    if ('name' in entry) {
+      put(r, 0, clip(entry.name, names), ST_BOLD)
+
+      return
+    }
+    const { task } = entry
+    put(r, 2, clip(task.name, names - 2))
+    shapes.push(['r', left, r + 0.2, task.score * 4, 0.6, JOURNEY_COLORS[task.score - 1]!])
+    put(r, left + 22, String(task.score))
+    if (task.people !== '') put(r, left + 24, clip(task.people, CARD_COLS - left - 24))
+  })
+  fit(total)
+
+  return finish()
+}
+
 // A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
 // LR, RL or BT; TB when left out), drawn as boxes and arrows. mermaid itself is not used: this reads the small part of its syntax below.
 //
@@ -2356,6 +2429,7 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
   if (kind === 'flowchart' || kind === 'graph') return cardFlow(body)
   if (kind === 'gantt') return cardGantt(body)
   if (kind === 'mindmap') return cardMindmap(body)
+  if (kind === 'journey') return cardJourney(body)
   if (kind === 'pie' || kind === 'xychart-beta' || kind === 'xychart') {
     const chart = kind === 'pie' ? parsePie(body) : parseXY(body)
 

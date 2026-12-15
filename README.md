@@ -311,7 +311,7 @@ sits at the line's far end). Hangul labels are two cells wide as everywhere.
 
 Anything else is drawn as code, as written: a subgraph in a subgraph, an arrow to a subgraph, a node in two subgraphs, a frame that would take in a node that is not in it (a node on a layer between the nodes of a subgraph, or a subgraph beside another that the layout interleaves), `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
 (`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
-(`timeline`, `journey`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
+(`timeline`, `quadrantChart`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
 `raw` mode draws every `mermaid` block as code too.
 
 ## Sequence diagrams in cards
@@ -522,6 +522,29 @@ mindmap
 
 Anything else is drawn as code, as written: a second root, `::icon(…)`, `:::class`, the other shapes (`))bang((`, `)cloud(`, `{{hexagon}}`),
 markdown strings, a map wider than the card (wide levels of text are wrapped first).
+
+## User journeys in cards
+
+A `mermaid` block whose first line is `journey` is drawn as a row for each task: its name, a bar as long as its score (1 to 5, coloured red,
+orange, yellow, green, blue), the score and who is in it, a section's name over its tasks.
+
+````markdown
+```mermaid
+journey
+  title My day
+  section Go to work
+    Make tea: 5: Me
+    Do work: 1: Me, Cat
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `title …` · `section …` | The title; a section's name over its tasks. |
+| `name: score: people` | A task: a score of 1 to 5; the people (comma separated) may be left out. |
+
+Anything else is drawn as code, as written: a score that is not 1 to 5, a task with no score, `accTitle` and the like, more than 30 tasks
+or 8 sections.
 
 ## Known limits
 
