@@ -1381,6 +1381,94 @@ const cardJourney = (body: string[]): Card['lines'] | undefined => {
   return finish()
 }
 
+// A timeline: a fenced block whose first line is `timeline`, drawn down the card as a line with a dot for each period (its name at the
+// left) and the events of the period at the right; a section's name over its periods, in its colour.
+//
+//   ```mermaid
+//   timeline
+//   title Social media
+//   section Early
+//   2002 : LinkedIn
+//   2004 : Facebook : Google          events of a period, each after a colon
+//        : Gmail                      a line that starts with a colon adds events to the period above
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (a period with no event, a line that is none of these, more than 20
+// periods, 6 events in a period or 6 sections, an event of more than three lines, no period).
+type TimelinePeriod = { name: string; events: string[]; section: number }
+const TIMELINE_MAX = { periods: 20, events: 6, sections: 6, lines: 3 }
+
+const parseTimeline = (body: string[]): { title: string; sections: string[]; periods: TimelinePeriod[] } | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^timeline$/i.test(src[0] ?? '')) return undefined
+  let title = ''
+  const sections: string[] = []
+  const periods: TimelinePeriod[] = []
+  const events = (text: string) => text.split(':').map(e => words(e)).filter(e => e !== '')
+  for (const line of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if ((m = /^title\s+(.+)$/i.exec(line)) !== null) title = m[1]!.trim()
+    else if ((m = /^section\s+(.+)$/i.exec(line)) !== null) sections.push(m[1]!.trim())
+    else if ((m = /^:\s*(.+)$/.exec(line)) !== null) {
+      const last = periods.at(-1)
+      if (last === undefined) return undefined
+      last.events.push(...events(m[1]!))
+    } else if ((m = /^([^:]+?)\s*:\s*(.+)$/.exec(line)) !== null) periods.push({ name: m[1]!.trim(), events: events(m[2]!), section: sections.length - 1 })
+    else return undefined
+  }
+  if (periods.length === 0 || periods.length > TIMELINE_MAX.periods || sections.length > TIMELINE_MAX.sections) return undefined
+  if (periods.some(p => p.events.length === 0 || p.events.length > TIMELINE_MAX.events)) return undefined
+
+  return { title, sections, periods }
+}
+
+// The lines of the card for a timeline (see `TimelinePeriod`), or undefined when it is not one this draws or does not fit the card.
+const cardTimeline = (body: string[]): Card['lines'] | undefined => {
+  const timeline = parseTimeline(body)
+  if (timeline === undefined) return undefined
+  const { shapes, put, fit, finish } = canvas()
+  const names = Math.min(16, Math.max(...timeline.periods.map(p => cells(p.name))))
+  const axis = names + 2
+  const at = axis + 3
+  const room = CARD_COLS - at - 1
+  if (room < 12) return undefined
+  const colorOf = (period: TimelinePeriod, i: number) => (period.section >= 0 ? [0, 1, 2, 4, 5, 6][period.section % 6]! : [0, 1, 2, 4, 5, 6][i % 6]!)
+
+  let row = 0
+  if (timeline.title !== '') put(row++, 0, clip(timeline.title, CARD_COLS), ST_BOLD)
+  let from: number | undefined // where the line of the section's periods starts: it does not run through a section's name
+  const line = (to: number) => {
+    if (from !== undefined) shapes.push(['l', axis, from + 0.5, axis, to, 9, 1])
+    from = undefined
+  }
+  let section = -2
+  for (const [i, period] of timeline.periods.entries()) {
+    if (period.section !== section) {
+      section = period.section
+      if (section >= 0) {
+        line(row)
+        shapes.push(['r', 0, row + 0.2, 0.7, 0.6, colorOf(period, i)])
+        put(row++, 2, clip(timeline.sections[section]!, CARD_COLS - 2), ST_BOLD)
+      }
+    }
+    const lines = period.events.map(event => wrapLabel(event, room))
+    if (lines.some(l => l.length > TIMELINE_MAX.lines)) return undefined
+    from ??= row
+    put(row, 0, clip(period.name, names), ST_BOLD)
+    shapes.push(['d', axis, row + 0.5, 5, colorOf(period, i)])
+    for (const event of lines) {
+      shapes.push(['d', at - 1.5, row + 0.5, 2.5, colorOf(period, i)])
+      for (const text of event) put(row++, at, text)
+    }
+    row++ // a blank line between two periods
+    if (row > FLOW_MAX.rows) return undefined
+  }
+  line(row - 1)
+  fit(row)
+
+  return finish()
+}
+
 // A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
 // LR, RL or BT; TB when left out), drawn as boxes and arrows. mermaid itself is not used: this reads the small part of its syntax below.
 //
@@ -1392,7 +1480,7 @@ const cardJourney = (body: string[]): Card['lines'] | undefined => {
 //   ```
 //
 // Anything else is not drawn: the block stays code, as written (subgraph, style, classDef, click, `&`, `-- text -->`, other shapes
-// and arrows, an edge from a node to itself, other diagrams such as timeline, more than 24 nodes or 40 arrows, a label of more
+// and arrows, an edge from a node to itself, other diagrams such as sankey-beta, more than 24 nodes or 40 arrows, a label of more
 // than four lines, a chart that does not fit the card's width). The layout is plain layers: a node's layer is its longest path from a
 // start (an arrow that closes a loop points back), the order in a layer is swept to cut crossings, and an arrow leaves a node's middle,
 // runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
@@ -2430,6 +2518,7 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
   if (kind === 'gantt') return cardGantt(body)
   if (kind === 'mindmap') return cardMindmap(body)
   if (kind === 'journey') return cardJourney(body)
+  if (kind === 'timeline') return cardTimeline(body)
   if (kind === 'pie' || kind === 'xychart-beta' || kind === 'xychart') {
     const chart = kind === 'pie' ? parsePie(body) : parseXY(body)
 

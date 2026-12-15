@@ -2237,7 +2237,7 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
 
   // Not a flowchart this draws: the block is code, as written (the fence lines left out), like any block.
   const bad = [
-    block('timeline', 'title t'), // another diagram
+    block('sankey-beta', 'a,b,1'), // another diagram
     block('flowchart TD', 'subgraph one', 'A --> B'), // a subgraph never closed
     block('flowchart TD', 'A --> B', 'style A fill:#f00'), // a style
     block('flowchart TD', 'A --> B', 'classDef x fill:#f00'),
@@ -2495,7 +2495,7 @@ test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, lif
   for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
   expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['sequenceDiagram', 'A->>B:x', 'criticaleveryday', 'B->>A:y', 'end'])
   // Another kind of mermaid block is code, as before (until this draws it), and flowcharts are as ever.
-  expect(isCode(await linesOf(block('timeline', 'title t')))).toBe(true)
+  expect(isCode(await linesOf(block('sankey-beta', 'a,b,1')))).toBe(true)
   expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
@@ -3114,6 +3114,64 @@ test('/ecm copy card rendered: a mermaid journey is drawn as a bar for each task
   expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('journey', 'a: 3: X')))).toBe(true)
+})
+
+test('/ecm copy card rendered: a mermaid timeline is drawn as a line with a dot for each period and its events; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const dots = (lines: CardLine[], radius: number) => shapesOf(lines).filter(s => s[0] === 'd' && s[3] === radius).map(s => ({ x: s[1] as number, y: s[2] as number, color: s[4] as number }))
+  const rowOf = (lines: CardLine[], word: string) => lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+
+  // A dot on the line for each period (its name at the left, bold), a small dot and the text for each event at the right, the events of a
+  // period one under the other (a line that starts with a colon adds to the period above), a blank line between periods; a section's
+  // name over its periods, in the colour of its dots.
+  const lines = await linesOf(block('timeline', 'title 소셜 미디어', 'section 초기', '2002 : 링크드인', '2004 : 페이스북 : 구글', '     : 지메일', 'section 성장', '2005 : 유튜브<br>영상', '2006 : 트위터'))
+  expect(isDrawn(lines)).toBe(true)
+  const periods = dots(lines, 5)
+  const events = dots(lines, 2.5)
+  expect(periods.length).toBe(4)
+  expect(events.length).toBe(6) // LinkedIn, Facebook, Google, Gmail, YouTube, Twitter; the `<br>` text is one event of two lines
+  expect(new Set(periods.map(d => d.x)).size).toBe(1) // on one line
+  expect(periods.slice(0, 2).every(d => d.color === periods[0]!.color)).toBe(true) // a section: one colour
+  expect(periods[2]!.color).not.toBe(periods[0]!.color)
+  expect(events.every(d => d.x > periods[0]!.x)).toBe(true)
+  const row = (word: string) => rowOf(lines, word)
+  expect([row('링크드인'), row('페이스북'), row('구글'), row('지메일'), row('유튜브'), row('트위터')].every((r, i, all) => i === 0 || r > all[i - 1]!)).toBe(true)
+  expect(row('구글')).toBe(row('페이스북') + 1)
+  expect(row('영상')).toBe(row('유튜브') + 1) // `<br>` breaks the line
+  expect(row('2005')).toBeGreaterThan(row('성장')) // the section's name over its first period
+  expect(row('2004')).toBe(row('페이스북'))
+  expect(text(lines)).toContain('소셜미디어')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '소').every(c => c[2] === 2)).toBe(true)
+  expect(lines.some(l => l.cs.some(c => c[0] === '2' && c[3] !== undefined))).toBe(true) // a period's name is bold
+  expect(shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 9).length).toBe(2) // a line for each section: it does not run through a name
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // Without a title or a section; a long event is wrapped; the case of the words; a comment.
+  const plain = await linesOf(block('TimeLine', '%% c', '2020 : ' + 'word '.repeat(30)))
+  expect(isDrawn(plain)).toBe(true)
+  expect(plain.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  expect(shapesOf(plain).filter(s => s[0] === 'l').length).toBe(1)
+
+  // What is not drawn stays code, as written: a period with no event, a line with no colon, a colon line with no period above, more than
+  // 20 periods, 6 events in a period or 6 sections, an event of more than three lines, no period.
+  const bad = [
+    block('timeline', '2002 :'),
+    block('timeline', '2002'),
+    block('timeline', ': orphan', '2002 : a'),
+    block('timeline', ...Array.from({ length: 21 }, (_, i) => `${2000 + i} : e`)),
+    block('timeline', '2002 : a : b : c : d : e : f : g'),
+    block('timeline', ...Array.from({ length: 7 }, (_, i) => `section s${i}\n${2000 + i} : e`)),
+    block('timeline', '2002 : ' + 'x'.repeat(400)),
+    block('timeline', 'title only'),
+    block('timeline'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[1]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['timeline', '2002'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('journey', 'a: 3: X')))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('timeline', '2002 : a')))).toBe(true)
 })
 
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
