@@ -1063,13 +1063,14 @@ type FlowShape = BoxKind | 'start' | 'end' | 'class' // start and end: the dot a
 type Mark = 'tri' | 'diamond' | 'diamondFill' | 'open' | 'one' | 'zeroOne' | 'many' | 'zeroMany' // the last four: an entity diagram's exactly one, zero or one, one or more, zero or more
 type FlowEdge = { from: string; to: string; label: string; line: 'solid' | 'dotted' | 'thick'; arrow: boolean; mark?: Mark; tail?: Mark; fromNote?: string; toNote?: string }
 // A class has its attributes and then its methods under its name.
-type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape; members?: [string[], string[]] }[]; edges: FlowEdge[] }
+// groups: a flowchart's `subgraph`s, each with the ids of the nodes in it.
+type Flow = { dir: 'TB' | 'BT' | 'LR' | 'RL'; nodes: { id: string; label: string; shape: FlowShape; members?: [string[], string[]] }[]; edges: FlowEdge[]; groups?: { id: string; title: string; members: string[] }[] }
 const FLOW_SHAPES: Record<string, [BoxKind, string]> = { '((': ['circle', '))'], '(': ['round', ')'], '[': ['rect', ']'], '{': ['diamond', '}'] }
 const FLOW_ARROWS: Record<string, [FlowEdge['line'], boolean]> = {
   '-->': ['solid', true], '---': ['solid', false], '-.->': ['dotted', true], '-.-': ['dotted', false], '==>': ['thick', true], '===': ['thick', false],
 }
 const FLOW_WORDS = new Set(['subgraph', 'end', 'style', 'classDef', 'class', 'click', 'linkStyle', 'direction'])
-const FLOW_MAX = { nodes: 24, edges: 40, lines: 4, room: 18, rows: 120 }
+const FLOW_MAX = { nodes: 24, edges: 40, lines: 4, room: 18, rows: 120, groups: 6, title: 30 }
 // A text of a diagram: its `<br>` are line breaks.
 const words = (text: string) => text.trim().replace(/<br\s*\/?>/gi, '\n').trim()
 
@@ -1080,6 +1081,9 @@ const parseFlow = (body: string[]): Flow | undefined => {
   const dir = (head[1] ?? 'TB').toUpperCase().replace('TD', 'TB') as Flow['dir']
   const nodes = new Map<string, Flow['nodes'][number]>()
   const edges: FlowEdge[] = []
+  const groups: NonNullable<Flow['groups']> = []
+  let current: number | undefined // the subgraph being read
+  const owner = new Map<string, number>()
 
   // A node at the start of `s` (and its shape and text when it has them); gives its id and what follows.
   const readNode = (s: string): [string, string] | undefined => {
@@ -1107,13 +1111,39 @@ const parseFlow = (body: string[]): Flow | undefined => {
     const known = nodes.get(id)
     if (known === undefined) nodes.set(id, { id, label: shape === undefined ? id : label, shape: shape ?? 'rect' })
     else if (shape !== undefined) Object.assign(known, { label, shape })
+    // A node named in a subgraph is in it (in one only).
+    if (current !== undefined) {
+      const had = owner.get(id)
+      if (had !== undefined && had !== current) return undefined
+      if (had === undefined) {
+        owner.set(id, current)
+        groups[current]!.members.push(id)
+      }
+    }
 
     return [id, rest]
   }
 
   for (const line of src.slice(1)) {
     for (const statement of line.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
-      let at = readNode(statement.trim())
+      const word = statement.trim()
+      const sub = /^subgraph\s+(.+)$/i.exec(word)
+      if (sub !== null) {
+        // `subgraph id [title]`, or a title that is its own id; not one in another, not a direction.
+        if (current !== undefined || groups.length >= FLOW_MAX.groups) return undefined
+        const named = /^([\p{L}\p{N}_]+)\s*\[(.+)\]$/u.exec(sub[1]!.trim())
+        const title = words(named === null ? sub[1]! : named[2]!.trim().replace(/^"(.*)"$/s, '$1'))
+        if (title === '' || title.includes('\n') || cells(title) > FLOW_MAX.title) return undefined
+        groups.push({ id: named?.[1] ?? (/^[\p{L}\p{N}_]+$/u.test(title) ? title : ''), title, members: [] })
+        current = groups.length - 1
+        continue
+      }
+      if (/^end$/i.test(word)) {
+        if (current === undefined) return undefined
+        current = undefined
+        continue
+      }
+      let at = readNode(word)
       if (at === undefined) return undefined
       let rest = at[1].trim()
       while (rest !== '') {
@@ -1139,8 +1169,10 @@ const parseFlow = (body: string[]): Flow | undefined => {
     }
   }
   if (nodes.size === 0 || nodes.size > FLOW_MAX.nodes || edges.length > FLOW_MAX.edges) return undefined
+  // A subgraph is closed, has a node, and is not the name of a node (an arrow to a subgraph is not drawn).
+  if (current !== undefined || groups.some(g => g.members.length === 0 || (g.id !== '' && nodes.has(g.id)))) return undefined
 
-  return { dir, nodes: [...nodes.values()], edges }
+  return { dir, nodes: [...nodes.values()], edges, ...(groups.length === 0 ? {} : { groups }) }
 }
 
 // A label cut into lines of at most `room` cells: at its own line breaks, at spaces, and inside a word that is longer.
@@ -1495,6 +1527,11 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
   const horiz = flow.dir === 'LR' || flow.dir === 'RL'
   const n = flow.nodes.length
   const index = new Map(flow.nodes.map((node, i) => [node.id, i]))
+  // Subgraphs: a frame round their nodes, with room for it. Not with the direction BT (its title would be at the wrong end).
+  const groups = flow.groups ?? []
+  if (groups.length > 0 && flow.dir === 'BT') return undefined
+  const grouped = groups.length > 0
+  const groupOf = (i: number) => (i < n ? groups.findIndex(g => g.members.includes(flow.nodes[i]!.id)) : -1)
 
   // The boxes. A diamond and a circle are wider than their text so that the text sits inside the slanted or curved lines.
   const items: FlowItem[] = []
@@ -1575,11 +1612,25 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     for (let r = 1; r <= last; r++) sweep(r, above)
     for (let r = last - 1; r >= 0; r--) sweep(r, below)
   }
+  // The nodes of a subgraph side by side in a layer, where its first one is.
+  if (grouped) {
+    layers.forEach((l, r) => {
+      const done = new Set<number>()
+      layers[r] = l.flatMap(i => {
+        const g = groupOf(i)
+        if (g < 0) return [i]
+        if (done.has(g)) return []
+        done.add(g)
+
+        return l.filter(j => groupOf(j) === g)
+      })
+    })
+  }
 
   // Places across the layers: packed, each layer centred, then each item pulled toward the middle of its neighbours without touching.
   const across = (i: number) => (horiz ? items[i]!.h : items[i]!.w)
   const along = (i: number) => (horiz ? items[i]!.w : items[i]!.h)
-  const apart = horiz ? 1 : 3
+  const apart = grouped ? (horiz ? 4 : 5) : horiz ? 1 : 3 // a subgraph's frame takes 2 beside its nodes
   const mid = (i: number) => (horiz ? items[i]!.b + Math.floor(items[i]!.h / 2) + 0.5 : items[i]!.b + items[i]!.w / 2)
   const extent = (l: number[]) => l.reduce((sum, i) => sum + across(i) + apart, -apart)
   const widest = Math.max(...layers.map(extent))
@@ -1608,8 +1659,15 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     for (let r = last - 1; r >= 0; r--) settle(r, below)
   }
   const low = Math.min(...items.map(it => it.b))
-  for (const it of items) it.b -= low
+  for (const it of items) it.b -= low - (grouped ? 2 : 0)
   const spread = Math.max(...items.map((it, i) => it.b + across(i)))
+  // A frame: 2 rows (its line and its title) above what is in it and 1 below, 2 cells beside it; in a gap between layers, the line of the
+  // frame that ends, the tracks of the arrows, the labels, then the lines of the frame that begins.
+  // Only where a frame ends (after the layer it ends at) or begins (before the one it begins at).
+  const firstLayer = groups.map(g => Math.min(...g.members.map(id => items[index.get(id)!]!.layer)))
+  const lastLayer = groups.map(g => Math.max(...g.members.map(id => items[index.get(id)!]!.layer)))
+  const gapStart = (r: number) => (lastLayer.includes(r) ? (horiz ? 2 : 1) : 0)
+  const gapEnd = (r: number) => (firstLayer.includes(r + 1) ? 2 : 0)
 
   // Along the layers: a band for each layer and, between two, a gap with a track for each item whose arrows turn there (those of one
   // item share it) and, when an arrow has a label, room for it: a row in a column chart, as wide as the label in a row chart.
@@ -1621,7 +1679,7 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
   const tops: number[] = []
   const size: number[] = []
   const tracks: Map<number, number>[] = []
-  let a = 0
+  let a = firstLayer.includes(0) ? 2 : 0
   layers.forEach((l, r) => {
     start[r] = a
     a += band[r]!
@@ -1641,11 +1699,11 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     size[r] = horiz
       ? Math.max(labels.length > 0 ? turns.size + room + 3 + 2 * pad : Math.max(4, turns.size + 3) + 2 * pad, noteWidth > 0 ? noteWidth + 3 : 0)
       : Math.max(2, turns.size + 1) + (labels.length > 0 ? 1 : 0) + (noteWidth > 0 ? 1 : 0) + (pad > 0 ? 1 : 0)
+    size[r] = size[r]! + gapStart(r) + gapEnd(r)
     a += size[r]!
   })
-  const W = horiz ? a : spread
-  const H = horiz ? spread : a
-  if (W > CARD_COLS || H > FLOW_MAX.rows) return undefined
+  let W = horiz ? a : spread
+  let H = horiz ? spread : a
 
   // Everything in cells, then turned for RL and BT.
   const top = 1
@@ -1654,12 +1712,40 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
   const fy = (y: number) => (flow.dir === 'BT' ? H - y : y) + top
   const put2 = ([x, y]: [number, number]) => [fx(x), fy(y)]
   const where = (i: number) => start[items[i]!.layer]! + Math.floor((band[items[i]!.layer]! - along(i)) / 2)
+  // The frames of subgraphs, in cells (along the layers, across them): what is in them, and their pads, and at least as wide as the title.
+  // A frame that would take in a node that is not in it, or another frame, is not drawn: the block stays code.
+  const frames = groups.map((g, gi) => {
+    const ids = g.members.map(id => index.get(id)!)
+    const A0 = Math.min(...ids.map(where)) - 2
+    const C0 = Math.min(...ids.map(i => items[i]!.b)) - 2
+    let A1 = Math.max(...ids.map(i => where(i) + along(i))) + (horiz ? 2 : 1)
+    let C1 = Math.max(...ids.map(i => items[i]!.b + across(i))) + (horiz ? 1 : 2)
+    if (horiz) A1 = Math.max(A1, A0 + cells(g.title) + 2)
+    else C1 = Math.max(C1, C0 + cells(g.title) + 2)
+
+    return { gi, A0, A1, C0, C1, title: g.title }
+  })
+  const meets = (a0: number, a1: number, c0: number, c1: number, f: { A0: number; A1: number; C0: number; C1: number }) => a0 < f.A1 && f.A0 < a1 && c0 < f.C1 && f.C0 < c1
+  for (const f of frames) {
+    for (let i = 0; i < n; i++) if (groupOf(i) !== f.gi && meets(where(i), where(i) + along(i), items[i]!.b, items[i]!.b + across(i), f)) return undefined
+    if (frames.some(o => o.gi < f.gi && meets(o.A0, o.A1, o.C0, o.C1, f))) return undefined
+    W = Math.max(W, horiz ? f.A1 : f.C1)
+    H = Math.max(H, horiz ? f.C1 : f.A1)
+  }
+  if (W > CARD_COLS || H > FLOW_MAX.rows) return undefined
   const { shapes, put, fit, tag, finish } = canvas()
 
   const EDGE = 9
   const NODE = 0
+  const FRAME = 7
   const labelled: { row: number; col: number; width: number }[] = []
   const tags: { row: number; col: number; text: string }[] = [] // written after every line, so that no line strikes a label out
+  for (const f of frames) {
+    const [p, q] = [put2(xy(f.A0, f.C0)), put2(xy(f.A1, f.C1))]
+    const [l, r, t, b] = [Math.min(p[0]!, q[0]!), Math.max(p[0]!, q[0]!), Math.min(p[1]!, q[1]!), Math.max(p[1]!, q[1]!)]
+    shapes.push(['p', [[l + 0.5, t + 0.5], [r - 0.5, t + 0.5], [r - 0.5, b - 0.5], [l + 0.5, b - 0.5], [l + 0.5, t + 0.5]], FRAME, 1.3])
+    tags.push({ row: Math.round(t) + 1, col: Math.round(l) + 1, text: f.title })
+  }
   chains.forEach((chain, k) => {
     const e = le[k]!
     const first = chain[0]!
@@ -1669,7 +1755,7 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
       const p = chain[j]!
       if (mid(p) === mid(q)) return
       const g = items[p]!.layer
-      const t = tops[g]! + tracks[g]!.get(p)! + 0.5
+      const t = tops[g]! + gapStart(g) + tracks[g]!.get(p)! + 0.5
       pts.push([t, mid(p)], [t, mid(q)])
     })
     pts.push([where(lastItem) + 0.5, mid(lastItem)])
@@ -1701,7 +1787,7 @@ const drawFlow = (flow: Flow): Card['lines'] | undefined => {
     if (text === '') return
     const g = items[chain.at(-2)!]!.layer
     const w = cells(text)
-    const [cx, cy] = put2(xy(horiz ? tops[g]! + tracks[g]!.size + 1 + pad + w / 2 : tops[g]! + size[g]! - 1.5, mid(lastItem)))
+    const [cx, cy] = put2(xy(horiz ? tops[g]! + gapStart(g) + tracks[g]!.size + 1 + pad + w / 2 : tops[g]! + size[g]! - gapEnd(g) - 1.5, mid(lastItem)))
     const row = Math.round(cy! - 0.5)
     let col = Math.max(0, Math.min(CARD_COLS - w, Math.round(cx! - w / 2)))
     while (labelled.some(l => l.row === row && col < l.col + l.width + 1 && l.col < col + w + 1) && col + w < CARD_COLS) col++

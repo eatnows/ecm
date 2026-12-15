@@ -2238,7 +2238,7 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
   // Not a flowchart this draws: the block is code, as written (the fence lines left out), like any block.
   const bad = [
     block('gantt', 'title t'), // another diagram
-    block('flowchart TD', 'subgraph one', 'A --> B', 'end'), // a subgraph
+    block('flowchart TD', 'subgraph one', 'A --> B'), // a subgraph never closed
     block('flowchart TD', 'A --> B', 'style A fill:#f00'), // a style
     block('flowchart TD', 'A --> B', 'classDef x fill:#f00'),
     block('flowchart TD', 'A --> B', 'click A call'),
@@ -2267,13 +2267,84 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
     block('flowchart TD', ...Array.from({ length: 12 }, (_, i) => `R --> L${i}[아주 긴 이름의 노드 ${i}번째 상자]`)), // wider than the card, down
   ]
   for (const one of bad) expect(isCode(await linesOf(one))).toBe(true)
-  expect((await linesOf(bad[1]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['flowchartTD', 'subgraphone', 'A-->B', 'end'])
+  expect((await linesOf(bad[1]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['flowchartTD', 'subgraphone', 'A-->B'])
   // Raw draws it as code; not a mermaid block is as ever; the script knows how to draw lines, heads and dashes.
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
   await runEcm($, 'copy card rendered')
   expect(files.get('/tmp/ecm-c/card.js')).toContain("k === 'f'")
   expect(isCode(await linesOf('```js\nflowchart TD\nA --> B\n```\n```mermaidx\nflowchart TD\nA --> B\n```'))).toBe(true)
+})
+
+test('/ecm copy card rendered: a flowchart subgraph is drawn as a frame round its nodes with its title; what cannot be is code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const frames = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 7).map(s => s[1] as number[][])
+  const boxes = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 0).map(s => s[1] as number[][])
+  type Edge = { l: number; r: number; t: number; b: number }
+  const edge = (ps: number[][]): Edge => ({ l: Math.min(...ps.map(q => q[0]!)), r: Math.max(...ps.map(q => q[0]!)), t: Math.min(...ps.map(q => q[1]!)), b: Math.max(...ps.map(q => q[1]!)) })
+  const inside = (f: Edge, b: Edge) => f.l < b.l && b.r < f.r && f.t < b.t && b.b < f.b
+  const apart = (f: Edge, b: Edge) => b.r < f.l || f.r < b.l || b.b < f.t || f.b < b.t
+
+  // A frame (its own colour) round the nodes of each subgraph, its title in the frame's top left; other nodes outside it; the arrows
+  // between and into them as ever.
+  const lines = await linesOf(block('flowchart TD', 'X[사용자] --> A', 'subgraph front [프론트엔드]', 'A[웹] --> B[API]', 'end', 'subgraph 백엔드', 'C[서버] --> D[DB]', 'end', 'B -->|요청| C', 'D --> E[결과]'))
+  expect(isDrawn(lines)).toBe(true)
+  expect(frames(lines).length).toBe(2)
+  expect(frames(lines).every(f => f.length === 5)).toBe(true)
+  expect(boxes(lines).length).toBe(6)
+  const bs = boxes(lines).map(edge) // X A B C D E, in the order the nodes were met
+  const fs = frames(lines).map(edge)
+  expect(bs.map(b => fs.map(f => inside(f, b)))).toEqual([[false, false], [true, false], [true, false], [false, true], [false, true], [false, false]])
+  expect(apart(fs[0]!, fs[1]!)).toBe(true)
+  expect(text(lines)).toContain('프론트엔드')
+  expect(text(lines)).toContain('백엔드')
+  expect(text(lines)).toContain('요청')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '프').every(c => c[2] === 2)).toBe(true)
+  const titleRow = lines.findIndex(l => l.cs.map(c => c[0]).join('').includes('프론트엔드'))
+  expect(titleRow).toBeGreaterThan(fs[0]!.t - 0.5) // the title is in the frame, under its top line
+  expect(titleRow).toBeLessThan(bs[1]!.t)
+  expect(shapesOf(lines).filter(s => s[0] === 'f').length).toBe(5) // an arrowhead each
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // Left to right (and right to left); a title that is its own id; the same in `graph`; a subgraph alone.
+  for (const dir of ['LR', 'RL']) {
+    const row = await linesOf(block(`flowchart ${dir}`, 'start --> a1', 'subgraph one [Group One]', 'a1 --> a2', 'end', 'a2 --> fin'))
+    expect(isDrawn(row)).toBe(true)
+    const f = edge(frames(row)[0]!)
+    const [s0, a1, a2, fin] = boxes(row).map(edge) as [Edge, Edge, Edge, Edge]
+    expect([inside(f, a1), inside(f, a2), apart(f, s0), apart(f, fin)]).toEqual([true, true, true, true])
+    expect(text(row)).toContain('GroupOne')
+  }
+  expect(isDrawn(await linesOf(block('graph LR', 'subgraph one', 'A', 'end', 'B --> A')))).toBe(true)
+  const alone = await linesOf(block('flowchart TD', 'subgraph s', 'A --> B', 'end'))
+  expect(isDrawn(alone)).toBe(true)
+  expect(frames(alone).length).toBe(1)
+
+  // What is not drawn stays code, as written: a subgraph in a subgraph, never closed, an `end` alone, a node in two, an arrow to a
+  // subgraph, nothing in it, a direction in it, BT, more than 6, a long title, a node on a layer between the nodes of a subgraph (it
+  // would be framed with them), and the rest as ever.
+  const bad = [
+    block('flowchart TD', 'subgraph a', 'subgraph b', 'X --> Y', 'end', 'end'),
+    block('flowchart TD', 'subgraph a', 'X --> Y'),
+    block('flowchart TD', 'X --> Y', 'end'),
+    block('flowchart TD', 'subgraph a', 'X --> Y', 'end', 'subgraph b', 'Y --> Z', 'end'),
+    block('flowchart TD', 'subgraph a', 'X --> Y', 'end', 'Z --> a'),
+    block('flowchart TD', 'subgraph a', 'end', 'X --> Y'),
+    block('flowchart TD', 'subgraph a', 'direction LR', 'X --> Y', 'end'),
+    block('flowchart BT', 'subgraph a', 'X --> Y', 'end'),
+    block('flowchart TD', ...Array.from({ length: 7 }, (_, i) => `subgraph g${i}\nN${i}\nend`)),
+    block('flowchart TD', 'subgraph ' + 't'.repeat(31), 'X --> Y', 'end'),
+    block('flowchart TD', 'subgraph "a<br>b"', 'X --> Y', 'end'),
+    block('flowchart TD', 'subgraph a', 'X', 'Z', 'end', 'X --> M --> Z'), // M sits between its members
+    block('flowchart TD', 'subgraph a', 'X --> Y', 'end', 'style X fill:#f00'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[2]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['flowchartTD', 'X-->Y', 'end'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  expect(isDrawn(await linesOf(block('stateDiagram-v2', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('flowchart TD', 'subgraph s', 'A --> B', 'end')))).toBe(true)
 })
 
 test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, life lines and arrows; anything else as code', async ($, on) => {

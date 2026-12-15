@@ -303,12 +303,13 @@ flowchart LR
 | `-->` · `---` · `-.->` · `-.-` · `==>` · `===` | An arrow: solid, dotted or thick, with or without a head. |
 | `-->\|label\|` | A label on an arrow. |
 | `A --> B --> C` · `A --> B; B --> C` · `%% comment` | A chain on a line, several statements on a line, a comment. |
+| `subgraph id [title]` … `end` · `subgraph title` | A frame round the nodes named in it, with its title in its top left (not nested; up to 6; not with `BT`). |
 
 The layout is plain layers: each node sits on the layer of its longest path from a start, an arrow back (a loop) points up, and an
 arrow leaves a node's middle and enters the next one's middle (so arrows into one node share the last stretch; a label of an arrow back
 sits at the line's far end). Hangul labels are two cells wide as everywhere.
 
-Anything else is drawn as code, as written: `subgraph`, `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
+Anything else is drawn as code, as written: a subgraph in a subgraph, an arrow to a subgraph, a node in two subgraphs, a frame that would take in a node that is not in it (a node on a layer between the nodes of a subgraph, or a subgraph beside another that the layout interleaves), `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
 (`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
 (`gantt`, `mindmap`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
 `raw` mode draws every `mermaid` block as code too.
