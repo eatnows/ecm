@@ -1041,6 +1041,148 @@ const parseXY = (body: string[]): Chart | undefined => {
   return { kind, title, unit, names: n === 1 ? [''] : series.map((_, i) => String(i + 1)), labels, raw: labels.map((_, i) => series.map(x => x.values[i]!)), ...(range === undefined ? {} : { range }) }
 }
 
+// A Gantt chart: a fenced block whose first line is `gantt`, drawn as a bar for each task on a time line (the dates along the top), a
+// section's tasks under its name. Days are whole days, dates are `YYYY-MM-DD`.
+//
+//   ```mermaid
+//   gantt
+//   title Plan                              dateFormat YYYY-MM-DD (the only one); axisFormat is read and left out
+//   section Build
+//   Design   :done, d1, 2024-01-01, 10d     name : [done|active|crit,] [id,] start, end or length (Nd, Nw)
+//   Code     :crit, c1, after d1, 3w        start: a date or `after id`; no start: after the task before
+//   Test     :2024-01-20, 2024-02-05        end: a date (the day it ends on is not in the task)
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (another dateFormat, `excludes`, `includes`, `tickInterval`, `weekday`,
+// `todayMarker`, `click`, `milestone`, `vert`, `until`, `after` more than one task, a length in hours, minutes, seconds or months, a first
+// task with no start, a task that ends before it begins, an `after` a task not yet written, a date that is not one, more than 30 tasks or
+// 8 sections, a span of more than 3660 days, no task).
+type GanttTask = { name: string; start: number; end: number; tag: string; section: number }
+type Gantt = { title: string; sections: string[]; tasks: GanttTask[] }
+const GANTT_MAX = { tasks: 30, sections: 8, days: 3660 }
+
+const parseGantt = (body: string[]): Gantt | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^gantt$/i.test(src[0] ?? '')) return undefined
+  const day = (text: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+    if (m === null) return undefined
+    const t = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!)
+    const d = new Date(t)
+
+    return d.getUTCFullYear() === +m[1]! && d.getUTCMonth() === +m[2]! - 1 && d.getUTCDate() === +m[3]! ? Math.round(t / 86400000) : undefined
+  }
+  const length = (text: string) => {
+    const m = /^(\d{1,4})([dw])$/.exec(text)
+
+    return m === null ? undefined : +m[1]! * (m[2] === 'w' ? 7 : 1)
+  }
+  let title = ''
+  let formatted = false
+  const sections: string[] = []
+  const tasks: GanttTask[] = []
+  const ids = new Map<string, number>() // an id's task
+  for (const line of src.slice(1)) {
+    let m: RegExpExecArray | null
+    if ((m = /^title\s+(.+)$/i.exec(line)) !== null) title = m[1]!.trim()
+    else if ((m = /^dateFormat\s+(.+)$/i.exec(line)) !== null) {
+      if (m[1]!.trim() !== 'YYYY-MM-DD') return undefined
+      formatted = true
+    } else if (/^axisFormat\s+\S/i.test(line)) continue
+    else if ((m = /^section\s+(.+)$/i.exec(line)) !== null) sections.push(m[1]!.trim())
+    else if ((m = /^([^:]+?)\s*:\s*(.+)$/.exec(line)) !== null) {
+      if (!formatted) return undefined
+      const tokens = m[2]!.split(',').map(t => t.trim())
+      const tags: string[] = []
+      while (tokens.length > 1 && /^(?:done|active|crit)$/.test(tokens[0]!)) tags.push(tokens.shift()!)
+      const tag = tags.includes('crit') ? 'crit' : tags[0] ?? ''
+      let id = ''
+      if (tokens.length > 1 && /^[A-Za-z_][\w-]*$/.test(tokens[0]!) && !/^after\b/.test(tokens[0]!)) id = tokens.shift()!
+      const previous = tasks.at(-1)
+      const startOf = (text: string) => {
+        const after = /^after\s+(\S+)$/.exec(text)
+        if (after === null) return day(text)
+        const at = ids.get(after[1]!)
+
+        return at === undefined ? undefined : tasks[at]!.end
+      }
+      let start: number | undefined
+      let end: number | undefined
+      if (tokens.length === 1) {
+        const len = length(tokens[0]!)
+        start = previous?.end
+        end = start === undefined || len === undefined ? undefined : start + len
+      } else if (tokens.length === 2) {
+        start = startOf(tokens[0]!)
+        const finish = day(tokens[1]!)
+        const len = length(tokens[1]!)
+        end = start === undefined ? undefined : finish ?? (len === undefined ? undefined : start + len)
+      } else return undefined
+      if (start === undefined || end === undefined || end <= start || (id !== '' && ids.has(id))) return undefined
+      if (id !== '') ids.set(id, tasks.length)
+      tasks.push({ name: m[1]!.trim(), start, end, tag, section: sections.length - 1 })
+    } else return undefined
+  }
+  if (tasks.length === 0 || tasks.length > GANTT_MAX.tasks || sections.length > GANTT_MAX.sections || !formatted) return undefined
+  if (Math.max(...tasks.map(t => t.end)) - Math.min(...tasks.map(t => t.start)) > GANTT_MAX.days) return undefined
+
+  return { title, sections, tasks }
+}
+
+// The lines of the card for a Gantt chart (see `Gantt`), or undefined when it is not one this draws or does not fit the card.
+const cardGantt = (body: string[]): Card['lines'] | undefined => {
+  const gantt = parseGantt(body)
+  if (gantt === undefined) return undefined
+  const { shapes, put, fit, finish } = canvas()
+  const first = Math.min(...gantt.tasks.map(t => t.start))
+  const last = Math.max(...gantt.tasks.map(t => t.end))
+  const span = last - first
+  const names = Math.min(24, Math.max(...gantt.tasks.map(t => cells(t.name) + 2), ...gantt.sections.map(name => cells(name))))
+  const left = names + 2
+  const width = CARD_COLS - 1 - left
+  const scale = width / span
+  const date = (d: number) => new Date(d * 86400000).toISOString().slice(2, 10) // YY-MM-DD
+  // Dates along the top: every so many days (the first of 1, 2, 5, 7, 10, 14, 30, 60, 90, 180, 365 that leaves their labels apart).
+  const step = [1, 2, 5, 7, 10, 14, 30, 60, 90, 180, 365, 730, 1825].find(d => d * scale >= 10) ?? 3660
+  const COLORS: Record<string, number> = { done: 7, active: 0, crit: 3 }
+
+  // The rows: the title, the dates, then a section's name (when it has one) over its tasks.
+  const lines: ({ name: string } | { task: GanttTask })[] = []
+  let section = -2
+  for (const task of gantt.tasks) {
+    if (task.section !== section) {
+      section = task.section
+      if (section >= 0) lines.push({ name: gantt.sections[section]! })
+    }
+    lines.push({ task })
+  }
+  const axis = gantt.title === '' ? 0 : 1
+  const from = axis + 1
+  const total = from + lines.length + 1
+  if (total > FLOW_MAX.rows) return undefined
+  if (gantt.title !== '') put(0, 0, clip(gantt.title, CARD_COLS), ST_BOLD)
+  for (let d = first; d <= last; d += step) {
+    const x = left + (d - first) * scale
+    if (x + 8 <= CARD_COLS) put(axis, Math.round(x), date(d))
+    shapes.push(['l', x, from, x, total - 1, 8, 1])
+  }
+  lines.forEach((entry, i) => {
+    const r = from + i
+    if ('name' in entry) {
+      put(r, 0, clip(entry.name, names), ST_BOLD)
+
+      return
+    }
+    const { task } = entry
+    put(r, 2, clip(task.name, names - 2))
+    const color = COLORS[task.tag] ?? [0, 1, 2, 4, 5, 6][Math.max(0, task.section) % 6]!
+    shapes.push(['r', left + (task.start - first) * scale, r + 0.2, Math.max(1, (task.end - task.start) * scale), 0.6, color])
+  })
+  fit(total)
+
+  return finish()
+}
+
 // A flowchart: a fenced block whose info string is `mermaid` and whose first line is `flowchart` or `graph` (and a direction: TD, TB,
 // LR, RL or BT; TB when left out), drawn as boxes and arrows. mermaid itself is not used: this reads the small part of its syntax below.
 //
@@ -1052,7 +1194,7 @@ const parseXY = (body: string[]): Chart | undefined => {
 //   ```
 //
 // Anything else is not drawn: the block stays code, as written (subgraph, style, classDef, click, `&`, `-- text -->`, other shapes
-// and arrows, an edge from a node to itself, other diagrams such as gantt, more than 24 nodes or 40 arrows, a label of more
+// and arrows, an edge from a node to itself, other diagrams such as mindmap, more than 24 nodes or 40 arrows, a label of more
 // than four lines, a chart that does not fit the card's width). The layout is plain layers: a node's layer is its longest path from a
 // start (an arrow that closes a loop points back), the order in a layer is swept to cut crossings, and an arrow leaves a node's middle,
 // runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
@@ -2084,6 +2226,7 @@ const cardMermaid = (body: string[]): Card['lines'] | undefined => {
 
   if (kind === 'sequencediagram') return cardSeq(body)
   if (kind === 'flowchart' || kind === 'graph') return cardFlow(body)
+  if (kind === 'gantt') return cardGantt(body)
   if (kind === 'pie' || kind === 'xychart-beta' || kind === 'xychart') {
     const chart = kind === 'pie' ? parsePie(body) : parseXY(body)
 

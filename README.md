@@ -311,7 +311,7 @@ sits at the line's far end). Hangul labels are two cells wide as everywhere.
 
 Anything else is drawn as code, as written: a subgraph in a subgraph, an arrow to a subgraph, a node in two subgraphs, a frame that would take in a node that is not in it (a node on a layer between the nodes of a subgraph, or a subgraph beside another that the layout interleaves), `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
 (`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
-(`gantt`, `mindmap`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
+(`mindmap`, `timeline`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
 `raw` mode draws every `mermaid` block as code too.
 
 ## Sequence diagrams in cards
@@ -471,6 +471,33 @@ erDiagram
 The entity written first is above the one written second. Anything else is drawn as code, as written: an alias (`p[Person]`), a name in
 quotes, words (`one or more`) in place of marks, a relation with no label, `style`, `classDef`, `class`, any other key, a relation of an
 entity to itself, more than 24 entities or 40 relations, a diagram wider than the card.
+
+## Gantt charts in cards
+
+A `mermaid` block whose first line is `gantt` is drawn as a bar for each task on a time line, the dates along the top.
+
+````markdown
+```mermaid
+gantt
+  title Plan
+  dateFormat YYYY-MM-DD
+  section Build
+  Design :done, d1, 2024-01-01, 10d
+  Code   :crit, c1, after d1, 3w
+  Test   :2024-01-20, 2024-02-05
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `dateFormat YYYY-MM-DD` | The only date format (needed before the tasks). `axisFormat` is read and left out: the dates are drawn as `YY-MM-DD`. |
+| `title …` · `section …` | The title; a section's name over its tasks (its tasks share a colour). |
+| `name : [done\|active\|crit,] [id,] start, end` | A task: a bar from `start` to `end`, a date or a length (`10d`, `2w`; whole days). The day a task ends on is not in it. Tags colour the bar: done grey, active blue, crit red. |
+| `after id` · no start | The start: where the task `id` (written before) ends; with no start, where the task before it ends. |
+
+Anything else is drawn as code, as written: another date format, `excludes`, `includes`, `tickInterval`, `weekday`, `todayMarker`,
+`click`, `milestone`, `until`, `after` several tasks, a length in hours, minutes or months, a first task with no start, a task that ends
+before it starts, an `after` a task not yet written, more than 30 tasks, 8 sections or 3660 days.
 
 ## Known limits
 

@@ -2237,7 +2237,7 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
 
   // Not a flowchart this draws: the block is code, as written (the fence lines left out), like any block.
   const bad = [
-    block('gantt', 'title t'), // another diagram
+    block('timeline', 'title t'), // another diagram
     block('flowchart TD', 'subgraph one', 'A --> B'), // a subgraph never closed
     block('flowchart TD', 'A --> B', 'style A fill:#f00'), // a style
     block('flowchart TD', 'A --> B', 'classDef x fill:#f00'),
@@ -2495,7 +2495,7 @@ test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, lif
   for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
   expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['sequenceDiagram', 'A->>B:x', 'criticaleveryday', 'B->>A:y', 'end'])
   // Another kind of mermaid block is code, as before (until this draws it), and flowcharts are as ever.
-  expect(isCode(await linesOf(block('gantt', 'title t')))).toBe(true)
+  expect(isCode(await linesOf(block('timeline', 'title t')))).toBe(true)
   expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
@@ -2905,6 +2905,85 @@ test('/ecm copy card rendered: a mermaid entity diagram is drawn as entity boxes
   expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
   await runEcm($, 'copy card raw')
   expect(isCode(await linesOf(block('erDiagram', 'A ||--o{ B : x')))).toBe(true)
+})
+
+test('/ecm copy card rendered: a mermaid gantt is drawn as bars on a time line; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const bars = (lines: CardLine[]) => shapesOf(lines).filter(s => s[0] === 'r').map(s => ({ x: s[1] as number, y: s[2] as number, w: s[3] as number, color: s[5] as number }))
+
+  // A bar for each task, from its start for its length, in the order written; the dates along the top, a section's name over its tasks,
+  // the colour of its tag (done grey, active blue, crit red) or of its section.
+  const lines = await linesOf(block('gantt', 'title 프로젝트 계획', 'dateFormat YYYY-MM-DD', 'axisFormat %m/%d', 'section 설계', '요구사항 분석 :done, a1, 2024-01-01, 10d', '화면 설계 :active, a2, after a1, 2w', 'section 개발', 'API 개발 :crit, b1, after a2, 3w', '웹 개발 :b2, 2024-01-20, 2024-02-25', 'section 출시', '테스트 :after b1, 10d', '배포 :5d'))
+  expect(isDrawn(lines)).toBe(true)
+  const bs = bars(lines)
+  expect(bs.length).toBe(6)
+  expect(bs.map(b => b.color)).toEqual([7, 0, 3, 1, 2, 2]) // done, active, crit, then the colour of the section (the second, the third)
+  const per = bs[0]!.w / 10 // a day, in cells
+  expect(Math.abs(bs[1]!.w - (14 * per))).toBeLessThan(1e-6)
+  expect(Math.abs(bs[1]!.x - (bs[0]!.x + bs[0]!.w))).toBeLessThan(1e-6) // after a1: where a1 ends
+  expect(Math.abs(bs[2]!.x - (bs[1]!.x + bs[1]!.w))).toBeLessThan(1e-6)
+  expect(Math.abs(bs[2]!.w - (21 * per))).toBeLessThan(1e-6)
+  expect(Math.abs(bs[3]!.x - (bs[0]!.x + 19 * per))).toBeLessThan(1e-6) // 2024-01-20
+  expect(Math.abs(bs[3]!.w - (36 * per))).toBeLessThan(1e-6) // to 2024-02-25, which is not in it
+  expect(Math.abs(bs[4]!.x - (bs[2]!.x + bs[2]!.w))).toBeLessThan(1e-6)
+  expect(Math.abs(bs[5]!.x - (bs[4]!.x + bs[4]!.w))).toBeLessThan(1e-6) // no start: after the task before it
+  expect(Math.abs(bs[5]!.w - (5 * per))).toBeLessThan(1e-6)
+  expect(bs.every((b, i) => i === 0 || b.y > bs[i - 1]!.y)).toBe(true)
+  expect(text(lines)).toContain('프로젝트계획')
+  expect(text(lines)).toContain('24-01-01')
+  expect(text(lines)).toContain('요구사항분석')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '설').every(c => c[2] === 2)).toBe(true)
+  const rowOf = (word: string) => lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+  expect(rowOf('설계')).toBeLessThan(rowOf('요구사항'))
+  expect(rowOf('요구사항')).toBeLessThan(rowOf('개발')) // `개발` is first in the section's name, the row above the tasks of it
+  expect(lines.some(l => l.cs.some(c => c[0] === '설' && c[3] !== undefined))).toBe(true) // a section's name is bold
+  expect(shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 8).length).toBeGreaterThan(3) // a grid line for each date
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The bars span the width of the card; the first starts where the names end; a short task is at least a cell wide.
+  const span = await linesOf(block('gantt', 'dateFormat YYYY-MM-DD', 'long :2024-01-01, 365d', 'short :2024-06-01, 1d'))
+  expect(isDrawn(span)).toBe(true)
+  expect(Math.min(...bars(span).map(b => b.x))).toBeGreaterThan(8)
+  expect(Math.max(...bars(span).map(b => b.x + b.w))).toBeLessThanOrEqual(79)
+  expect(bars(span)[1]!.w).toBeGreaterThanOrEqual(1)
+  // Without a title or a section, with tags together (crit wins), and the case of the words.
+  const plain = await linesOf(block('Gantt', '%% a comment', 'dateFormat YYYY-MM-DD', 'x :done, crit, 2024-01-01, 2024-01-03', 'y :1w'))
+  expect(isDrawn(plain)).toBe(true)
+  expect(bars(plain).map(b => b.color)).toEqual([3, 0])
+
+  // What is not drawn stays code, as written: another date format, excludes and the other directives, milestone, until, a length in
+  // hours or months, no start for the first task, a task that ends before it starts, an `after` not yet written or of two, a date that
+  // is not one, an id twice, more than 30 tasks, a span of more than 3660 days, no task, no dateFormat before a task.
+  const bad = [
+    block('gantt', 'dateFormat DD-MM-YYYY', 'a :01-01-2024, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'excludes weekends', 'a :2024-01-01, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'tickInterval 1week', 'a :2024-01-01, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'todayMarker off', 'a :2024-01-01, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :milestone, 2024-01-01, 0d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 3d', 'b :until a'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 3h'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 2m'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :5d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-05, 2024-01-01'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 0d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :after z, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :x, 2024-01-01, 3d', 'b :after x y, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-02-30, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :x, 2024-01-01, 3d', 'b :x, 2024-01-05, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', ...Array.from({ length: 31 }, (_, i) => `t${i} :2024-01-01, 3d`)),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 3d', 'b :2040-01-01, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', 'title only'),
+    block('gantt', 'a :2024-01-01, 3d'),
+    block('gantt', 'dateFormat YYYY-MM-DD', ...Array.from({ length: 9 }, (_, i) => `section s${i}\nt${i} :2024-01-01, 3d`)),
+    block('gantt'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[1]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['gantt', 'dateFormatYYYY-MM-DD', 'excludesweekends', 'a:2024-01-01,3d'])
+  // The others are as ever; raw is code.
+  expect(isDrawn(await linesOf(block('pie', '"a" : 1')))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('gantt', 'dateFormat YYYY-MM-DD', 'a :2024-01-01, 3d')))).toBe(true)
 })
 
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing
