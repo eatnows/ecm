@@ -1750,12 +1750,15 @@ type SeqHead = 'filled' | 'none' | 'cross' | 'open'
 type SeqEvent =
   | { kind: 'msg'; from: string; to: string; text: string; dotted: boolean; head: SeqHead }
   | { kind: 'note'; at: 'over' | 'left' | 'right'; ids: string[]; text: string }
-type Seq = { people: { id: string; label: string; actor: boolean }[]; events: SeqEvent[] }
+  | { kind: 'open'; type: 'loop' | 'alt' | 'opt' | 'par'; text: string } // a block's top, the `else` or `and` that cuts it, its `end`
+  | { kind: 'else'; text: string }
+  | { kind: 'end' }
+type Seq = { people: { id: string; label: string; actor: boolean }[]; events: SeqEvent[]; depth: number }
 const SEQ_ARROWS: Record<string, [boolean, SeqHead]> = {
   '-->>': [true, 'filled'], '->>': [false, 'filled'], '-->': [true, 'none'], '->': [false, 'none'],
   '--x': [true, 'cross'], '-x': [false, 'cross'], '--)': [true, 'open'], '-)': [false, 'open'],
 }
-const SEQ_MAX = { people: 8, events: 40, lines: 3 }
+const SEQ_MAX = { people: 8, events: 40, lines: 3, blocks: 12, depth: 2, title: 50 }
 
 const parseSeq = (body: string[]): Seq | undefined => {
   const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
@@ -1764,6 +1767,8 @@ const parseSeq = (body: string[]): Seq | undefined => {
   const events: SeqEvent[] = []
   let numbered = false
   let count = 0
+  const open: ('alt' | 'par' | 'loop' | 'opt')[] = []
+  let depth = 0
   const person = (id: string) => {
     if (!people.has(id)) people.set(id, { id, label: id, actor: false })
 
@@ -1790,13 +1795,26 @@ const parseSeq = (body: string[]): Seq | undefined => {
         const side = m[4]?.toLowerCase() as 'left' | 'right' | undefined
         const ids = (side === undefined ? [m[2]!, m[3]] : [m[5]]).filter((id): id is string => id !== undefined)
         events.push({ kind: 'note', at: side ?? 'over', ids: ids.map(person), text: words(m[6]!) })
+      } else if ((m = /^(loop|alt|opt|par)(?:\s+(.+))?$/i.exec(s)) !== null) {
+        open.push(m[1]!.toLowerCase() as 'alt')
+        depth = Math.max(depth, open.length)
+        events.push({ kind: 'open', type: m[1]!.toLowerCase() as 'alt', text: words(m[2] ?? '') })
+      } else if ((m = /^(else|and)(?:\s+(.+))?$/i.exec(s)) !== null) {
+        if (open.at(-1) !== (m[1]!.toLowerCase() === 'else' ? 'alt' : 'par')) return undefined
+        events.push({ kind: 'else', text: words(m[2] ?? '') })
+      } else if (/^end$/i.test(s)) {
+        if (open.pop() === undefined) return undefined
+        events.push({ kind: 'end' })
       } else return undefined
     }
   }
-  if (events.length === 0 || events.length > SEQ_MAX.events || people.size > SEQ_MAX.people) return undefined
+  const drawn = events.filter(e => e.kind === 'msg' || e.kind === 'note').length
+  const headers = events.filter(e => e.kind === 'open' || e.kind === 'else')
+  if (open.length > 0 || depth > SEQ_MAX.depth || headers.length > SEQ_MAX.blocks || headers.some(e => 'text' in e && cells(e.text) > SEQ_MAX.title)) return undefined
+  if (drawn === 0 || drawn > SEQ_MAX.events || people.size > SEQ_MAX.people) return undefined
   if (events.some(e => e.kind === 'note' && e.ids.length === 2 && e.ids[0] === e.ids[1])) return undefined
 
-  return { people: [...people.values()], events }
+  return { people: [...people.values()], events, depth }
 }
 
 // The lines of the card for a sequence diagram (see `Seq`), or undefined when it is not one this draws or does not fit the card.
@@ -1817,7 +1835,7 @@ const cardSeq = (body: string[]): Card['lines'] | undefined => {
 
   // A long text is wrapped (to 36, then 24, then 14 cells) when the diagram is wider than the card.
   for (const room of [36, 24, 14]) {
-    const texts = seq.events.map(e => wrapLabel(e.text, room))
+    const texts = seq.events.map(e => wrapLabel(e.kind === 'msg' || e.kind === 'note' ? e.text : '', room))
     if (texts.some(t => t.length > SEQ_MAX.lines)) return undefined
     const tw = texts.map(t => Math.max(...t.map(cells)))
 
@@ -1830,7 +1848,12 @@ const cardSeq = (body: string[]): Card['lines'] | undefined => {
       if (i < m - 1) gap[i] = Math.max(gap[i]!, need)
       else toRight[i] = Math.max(toRight[i]!, need)
     }
+    if (seq.depth > 0) {
+      toLeft = Math.max(toLeft, 2 * seq.depth + 1) // room for the frames of blocks round the outermost life lines
+      toRight.forEach((_, i) => (toRight[i] = Math.max(toRight[i]!, 2 * seq.depth + 1)))
+    }
     seq.events.forEach((e, k) => {
+      if (e.kind !== 'msg' && e.kind !== 'note') return
       const ids = e.kind === 'msg' ? [e.from, e.to] : e.ids
       const [i, j] = ids.map(id => index.get(id)!).sort((a, b) => a - b) as [number, number]
       const nw = even(tw[k]! + 4)
@@ -1856,19 +1879,63 @@ const cardSeq = (body: string[]): Card['lines'] | undefined => {
     }
     const xs = [toLeft]
     gap.forEach(g => xs.push(xs.at(-1)! + g))
-    const W = Math.max(...xs.map((x, i) => x + toRight[i]!))
-    if (W > CARD_COLS) continue
+    let W = Math.max(...xs.map((x, i) => x + toRight[i]!))
 
-    // Down the page: a blank line, then each message (its text, then its arrow) or note.
+    // Down the page: a blank line, then each message (its text, then its arrow) or note; a block's top (its line, its title, a blank line), the
+    // line of an `else` (and its title and a blank line) and the bottom of a block are lines of their own.
     let row = 1 + head
     const at = seq.events.map((e, k) => {
       const first = ++row
-      row += e.kind === 'note' ? texts[k]!.length + 2 : e.from === e.to ? Math.max(texts[k]!.length, 2) : texts[k]!.length + 1
+      if (e.kind === 'end') return first
+      if (e.kind === 'open') row += 2
+      else if (e.kind === 'else') row += e.text === '' ? 0 : 2
+      else row += e.kind === 'note' ? texts[k]!.length + 2 : e.from === e.to ? Math.max(texts[k]!.length, 2) : texts[k]!.length + 1
 
       return first
     })
     const end = row + 1
     if (end > FLOW_MAX.rows) return undefined
+
+    // Where a note's box is: over its life lines (or one), right of or left of one.
+    const noteBox = (e: Extract<SeqEvent, { kind: 'note' }>, k: number) => {
+      const [i, j] = e.ids.map(id => index.get(id)!).sort((a, b) => a - b) as [number, number]
+      const width = e.at === 'over' ? Math.max(xs[j]! - xs[i]! + 4, even(tw[k]! + 4)) : even(tw[k]! + 4)
+
+      return [e.at === 'over' ? Math.round((xs[i]! + xs[j]!) / 2 - width / 2) : e.at === 'right' ? xs[i]! + 2 : xs[i]! - 2 - width, width] as const
+    }
+    // The frames of blocks: as wide as what is in them (and their title) and two cells more, a block in a block a frame in a frame.
+    type Frame = { top: number; bottom: number; l: number; r: number; head: string; cuts: { row: number; text: string }[] }
+    const frames: Frame[] = []
+    const stack: (Frame & { first: number })[] = []
+    seq.events.forEach((e, k) => {
+      const into = (l: number, r: number) => {
+        const top = stack.at(-1)
+        if (top === undefined) return
+        top.l = Math.min(top.l, l)
+        top.r = Math.max(top.r, r)
+      }
+      if (e.kind === 'open') stack.push({ first: k, top: at[k]! + 0.5, bottom: 0, l: Infinity, r: -Infinity, head: e.type + (e.text === '' ? '' : ` [${e.text}]`), cuts: [] })
+      else if (e.kind === 'else') stack.at(-1)!.cuts.push({ row: at[k]!, text: e.text === '' ? '' : `[${e.text}]` })
+      else if (e.kind === 'end') {
+        const f = stack.pop()!
+        if (f.l === Infinity) [f.l, f.r] = [xs[0]!, xs[0]!]
+        f.l = Math.max(0.5, f.l - 2)
+        f.r = Math.max(f.r + 2, f.l + Math.max(cells(f.head), ...f.cuts.map(c => cells(c.text))) + 2)
+        f.bottom = at[k]! + 0.5
+        frames.push(f)
+        into(f.l, f.r)
+      } else if (e.kind === 'note') {
+        const [x, width] = noteBox(e, k)
+        into(x, x + width)
+      } else {
+        const a = xs[index.get(e.from)!]!
+        const b = xs[index.get(e.to)!]!
+        if (a === b) into(a, a + 5 + tw[k]!)
+        else into(Math.min(a, b), Math.max(a, b))
+      }
+    })
+    W = Math.max(W, ...frames.map(f => Math.ceil(f.r) + 1))
+    if (W > CARD_COLS) continue
 
     const { shapes, put, fit, tag, finish } = canvas()
     const EDGE = 9
@@ -1878,13 +1945,21 @@ const cardSeq = (body: string[]): Card['lines'] | undefined => {
       box.text.forEach((text, s) => put(2 + Math.floor((head - 2 - box.text.length) / 2) + s, xs[i]! - box.w / 2 + Math.floor((box.w - cells(text)) / 2), text))
       stroke(shapes, [[xs[i]!, head + 0.5], [xs[i]!, end - 0.5]], 'dotted', LIFE)
     })
+    const FRAME = 7
+    for (const f of frames) {
+      shapes.push(['p', [[f.l, f.top], [f.r, f.top], [f.r, f.bottom], [f.l, f.bottom], [f.l, f.top]], FRAME, 1.3])
+      for (const c of f.cuts) stroke(shapes, [[f.l, c.row + 0.5], [f.r, c.row + 0.5]], 'dotted', FRAME)
+    }
+    for (const f of frames) {
+      tag(Math.round(f.top + 0.5), Math.round(f.l) + 1, f.head)
+      for (const c of f.cuts) if (c.text !== '') tag(c.row + 1, Math.round(f.l) + 1, c.text)
+    }
     seq.events.forEach((e, k) => {
+      if (e.kind !== 'msg' && e.kind !== 'note') return
       const r = at[k]!
       const lines = texts[k]!
       if (e.kind === 'note') {
-        const [i, j] = e.ids.map(id => index.get(id)!).sort((a, b) => a - b) as [number, number]
-        const width = e.at === 'over' ? Math.max(xs[j]! - xs[i]! + 4, even(tw[k]! + 4)) : even(tw[k]! + 4)
-        const x = e.at === 'over' ? Math.round((xs[i]! + xs[j]!) / 2 - width / 2) : e.at === 'right' ? xs[i]! + 2 : xs[i]! - 2 - width
+        const [x, width] = noteBox(e, k)
         shapes.push(['r', x, r, width, lines.length + 2, 10], ['p', boxShape('rect', x, r, width, lines.length + 2), EDGE, 1.3])
         lines.forEach((text, s) => put(r + 1 + s, x + Math.floor((width - cells(text)) / 2), text))
 

@@ -2349,14 +2349,56 @@ test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, lif
   expect(wrapped.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
   expect(text(wrapped)).toContain('글아주|긴설명') // the first text is cut into two lines
 
-  // What is not drawn stays code, as written: blocks (loop alt opt par critical break rect box), a title, create and destroy, links, `+`
+  // Blocks: a frame (outline in its own colour) round what is in the block, its title (`loop [text]`) in its top left, the parts of an
+  // alt or a par cut by a dotted line and their own titles, a block in a block a frame in the frame; the messages inside are as ever.
+  const framed = await linesOf(block('sequenceDiagram', 'participant A', 'participant B', 'participant C', 'A->>B: 먼저', 'alt 성공', 'B->>C: 조회', 'loop 매 분', 'C->>C: 자기', 'Note over B,C: 노트', 'end', 'else 실패', 'B-->>A: 오류', 'end', 'opt', 'A->>B: 끝', 'end'))
+  expect(isDrawn(framed)).toBe(true)
+  const frames = shapesOf(framed).filter(s => s[0] === 'p' && s[2] === 7).map(s => s[1] as number[][])
+  expect(frames.length).toBe(3) // alt, the loop in it, the opt
+  expect(frames.every(f => f.length === 5)).toBe(true)
+  const edge = (f: number[][]) => ({ l: f[0]![0]!, r: f[1]![0]!, t: f[0]![1]!, b: f[2]![1]! })
+  const [inner, outer, last] = [frames[0], frames[1], frames[2]].map(f => edge(f!)) as [ReturnType<typeof edge>, ReturnType<typeof edge>, ReturnType<typeof edge>]
+  expect(outer.l).toBeLessThan(inner.l) // the loop was closed first, so it is the first frame; the alt holds it
+  expect(outer.r).toBeGreaterThan(inner.r)
+  expect(outer.t).toBeLessThan(inner.t)
+  expect(outer.b).toBeGreaterThan(inner.b)
+  expect(last.t).toBeGreaterThan(outer.b) // the opt is after the alt
+  expect(shapesOf(framed).filter(s => s[0] === 'l' && s[5] === 7 && s[2] === s[4]).length).toBeGreaterThan(5) // the dotted line of the else
+  expect(text(framed)).toContain('alt[성공]')
+  expect(text(framed)).toContain('loop[매분]')
+  expect(text(framed)).toContain('[실패]')
+  expect(text(framed)).toContain('opt')
+  expect(text(framed)).not.toContain('opt[')
+  const rowOf2 = (word: string) => framed.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+  expect([rowOf2('먼저'), rowOf2('alt['), rowOf2('조회'), rowOf2('loop['), rowOf2('자기'), rowOf2('노트'), rowOf2('[실패]'), rowOf2('오류'), rowOf2('opt'), rowOf2('끝')].every((r, i, all) => i === 0 || r > all[i - 1]!)).toBe(true)
+  expect(framed.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(framed.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The frame is as wide as its title needs, and wide enough for what is in it (a note, the text of a message to itself).
+  const wide = await linesOf(block('sequenceDiagram', 'A->>B: x', 'par ' + 'w'.repeat(40), 'A->>B: y', 'and ' + 'v'.repeat(30), 'B->>B: z', 'end'))
+  expect(isDrawn(wide)).toBe(true)
+  const wideFrame = edge(shapesOf(wide).find(s => s[0] === 'p' && s[2] === 7)![1] as number[][])
+  expect(wideFrame.r - wideFrame.l).toBeGreaterThanOrEqual(4 + 2 + 40)
+  expect(wide.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // A frame a diagram is too narrow for makes it wrap, else code; nothing in a frame at the left edge is cut off.
+  expect(Math.min(...frames.map(f => f[0]![0]!))).toBeGreaterThanOrEqual(0)
+  // par and and; an alt with more parts; a block with no title; the case of the words.
+  const parts = await linesOf(block('sequenceDiagram', 'PAR a', 'A->>B: x', 'AND b', 'A->>B: y', 'End', 'alt a', 'A->>B: x', 'else', 'A->>B: y', 'else c', 'A->>B: z', 'end'))
+  expect(isDrawn(parts)).toBe(true)
+  expect(shapesOf(parts).filter(s => s[0] === 'p' && s[2] === 7).length).toBe(2)
+  // What is not drawn stays code, as written: blocks other than those (critical break rect box), a block not closed or nested three deep, a title, create and destroy, links, `+`
   // and `-` after an arrow, notes over three, a bare arrow, a wrong arrow, a text of four lines, 9 participants, 41 messages, wider than
   // the card, and nothing in it.
   const bad = [
-    block('sequenceDiagram', 'A->>B: x', 'loop every day', 'B->>A: y', 'end'),
-    block('sequenceDiagram', 'A->>B: x', 'alt ok', 'B->>A: y', 'else no', 'B->>A: z', 'end'),
-    block('sequenceDiagram', 'opt maybe', 'A->>B: x', 'end'),
-    block('sequenceDiagram', 'par a', 'A->>B: x', 'and b', 'A->>C: y', 'end'),
+    block('sequenceDiagram', 'A->>B: x', 'critical every day', 'B->>A: y', 'end'),
+    block('sequenceDiagram', 'A->>B: x', 'break stop', 'B->>A: y', 'end'),
+    block('sequenceDiagram', 'A->>B: x', 'loop every day', 'B->>A: y'), // never closed
+    block('sequenceDiagram', 'A->>B: x', 'end'),
+    block('sequenceDiagram', 'loop a', 'A->>B: x', 'else b', 'B->>A: y', 'end'), // else in a loop
+    block('sequenceDiagram', 'alt a', 'A->>B: x', 'and b', 'B->>A: y', 'end'), // and in an alt
+    block('sequenceDiagram', 'loop a', 'loop b', 'loop c', 'A->>B: x', 'end', 'end', 'end'), // three deep
+    block('sequenceDiagram', 'loop ' + 'x'.repeat(51), 'A->>B: x', 'end'),
+    block('sequenceDiagram', 'loop a', 'end'), // nothing in it
+    block('sequenceDiagram', ...Array.from({ length: 7 }, () => ['alt a', 'A->>B: x', 'else b', 'A->>B: y', 'end']).flat()), // more than 12 titles
     block('sequenceDiagram', 'critical c', 'A->>B: x', 'end'),
     block('sequenceDiagram', 'rect rgb(0,0,0)', 'A->>B: x', 'end'),
     block('sequenceDiagram', 'box Group', 'participant A', 'end', 'A->>B: x'),
@@ -2380,7 +2422,7 @@ test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, lif
     block('sequenceDiagram', 'participant A'),
   ]
   for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
-  expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['sequenceDiagram', 'A->>B:x', 'loopeveryday', 'B->>A:y', 'end'])
+  expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['sequenceDiagram', 'A->>B:x', 'criticaleveryday', 'B->>A:y', 'end'])
   // Another kind of mermaid block is code, as before (until this draws it), and flowcharts are as ever.
   expect(isCode(await linesOf(block('gantt', 'title t')))).toBe(true)
   expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)

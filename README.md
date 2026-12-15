@@ -336,10 +336,10 @@ sequenceDiagram
 | `->>` · `-->>` | A message: solid or dotted, with a filled head. |
 | `->` · `-->` · `-x` · `--x` · `-)` · `--)` | No head, a cross, an open head. `A->>A: text` is a loop beside the life line. |
 | `Note over A,B: text` · `Note over A: …` · `Note left of A: …` · `Note right of A: …` | A note. |
+| `loop text` · `alt text` … `else text` · `opt text` · `par text` … `and text` … `end` | A block: a frame round what is in it with its title (`loop [text]`) at its top left; the parts of an `alt` or a `par` are cut by a dotted line and have their own titles. A block may hold one more block (two deep). |
 | `autonumber` · `activate A` · `deactivate A` · `<br>` · `;` · `%% comment` | `autonumber` numbers the messages (`1. text`); activate and deactivate are read and left out. |
 
-A long text is wrapped when the diagram would be wider than the card. Anything else is drawn as code, as written: `loop`, `alt`, `opt`,
-`par`, `critical`, `break`, `rect`, `box`, `title`, `create`, `destroy`, `link`, `+` or `-` after an arrow, notes over three
+A long text is wrapped when the diagram would be wider than the card. Anything else is drawn as code, as written: `critical`, `break`, `rect`, `box`, a block never closed, three deep, with a title of more than 50 cells or more than 12 titles in all, `title`, `create`, `destroy`, `link`, `+` or `-` after an arrow, notes over three
 participants, a message with no text, more than 8 participants or 40 messages and notes, a text of more than three lines, a diagram
 wider than the card.
 

@@ -313,10 +313,11 @@ sequenceDiagram
 | `->>` · `-->>` | 메시지: 실선·점선, 속이 찬 머리. |
 | `->` · `-->` · `-x` · `--x` · `-)` · `--)` | 머리 없음, 엑스, 열린 머리. `A->>A: 글` 은 생명선 옆의 고리입니다. |
 | `Note over A,B: 글` · `Note over A: …` · `Note left of A: …` · `Note right of A: …` | 노트. |
+| `loop 글` · `alt 글` … `else 글` · `opt 글` · `par 글` … `and 글` … `end` | 블록: 안에 든 것을 감싸는 틀과 왼쪽 위의 제목(`loop [글]`). `alt`·`par` 의 부분은 점선으로 나뉘고 각자 제목이 있습니다. 블록 안에 블록이 하나 더 들 수 있습니다(두 겹). |
 | `autonumber` · `activate A` · `deactivate A` · `<br>` · `;` · `%% 주석` | `autonumber` 는 메시지에 번호(`1. 글`)를 붙이고, activate·deactivate 는 읽고 그리지 않습니다. |
 
-그림이 카드보다 넓어지면 긴 글은 줄바꿈합니다. 그 밖의 것은 쓴 그대로 코드로 그립니다: `loop`, `alt`, `opt`, `par`, `critical`,
-`break`, `rect`, `box`, `title`, `create`, `destroy`, `link`, 화살표 뒤의 `+`·`-`, 참여자 셋 위의 노트, 글 없는 메시지,
+그림이 카드보다 넓어지면 긴 글은 줄바꿈합니다. 그 밖의 것은 쓴 그대로 코드로 그립니다: `critical`,
+`break`, `rect`, `box`, 닫지 않은 블록·세 겹 블록·50칸 넘는 제목·제목 12개 초과, `title`, `create`, `destroy`, `link`, 화살표 뒤의 `+`·`-`, 참여자 셋 위의 노트, 글 없는 메시지,
 참여자 8명·메시지와 노트 40개 초과, 3줄 넘는 글, 카드보다 넓은 그림.
 
 ## 카드의 상태 다이어그램
