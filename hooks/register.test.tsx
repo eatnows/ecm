@@ -1946,7 +1946,10 @@ test('/ecm copy card rendered: a chart block is drawn as a chart; an invalid one
 // A ```mermaid block that is a flowchart is drawn by the script as boxes and arrows: the shapes ride on the first line of the block
 // ('p' a closed outline or a line, 'f' an arrowhead, 'l' a dash), the words are characters of the card. Anything else is drawn as
 // code, as written, as is any block in raw mode.
-test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows; anything else, or raw, as code', async ($, on) => {
+// The card's picture as lines (see `CardChar`), for a rendered `/ecm copy card` of some text; and what to ask of them.
+type CardShape = (string | number | number[][])[]
+type CardLine = { cs: [string, number, number, number?][]; code: boolean; chart?: CardShape[]; pad?: true }
+const cardLines = async ($: Parameters<typeof runEcm>[0] & { session: { start: (a: never) => Promise<unknown> } }, on: On) => {
   engineRow(on)
   const w = copyWorld(on)
   on('session.machine', () => ({ value: { sysname: 'Darwin', release: '25', machine: 'arm64' } as never }))
@@ -1959,20 +1962,25 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
   })
   on('fs.remove', () => ({ value: undefined }))
   read(on)
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  type Shape = (string | number | number[][])[]
-  type Line = { cs: [string, number, number, number?][]; code: boolean; chart?: Shape[]; pad?: true }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   const linesOf = async (text: string) => {
     w.rows = [{ role: 'assistant', text, toolUses: [] }]
     await runEcm($, 'copy card')
 
-    return JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines as Line[]
+    return JSON.parse(files.get('/tmp/ecm-c/spec.json')!).lines as CardLine[]
   }
   const block = (...body: string[]) => '```mermaid\n' + body.join('\n') + '\n```'
-  const text = (lines: Line[]) => lines.map(l => l.cs.map(c => c[0]).join('')).join('|')
-  const shapesOf = (lines: Line[]) => lines.find(l => l.chart !== undefined)?.chart ?? []
-  const isDrawn = (lines: Line[]) => lines.some(l => l.chart !== undefined) && lines.every(l => !l.code)
-  const isCode = (lines: Line[]) => lines.every(l => l.chart === undefined && l.code)
+  const text = (lines: CardLine[]) => lines.map(l => l.cs.map(c => c[0]).join('')).join('|')
+  const shapesOf = (lines: CardLine[]) => lines.find(l => l.chart !== undefined)?.chart ?? []
+  const isDrawn = (lines: CardLine[]) => lines.some(l => l.chart !== undefined) && lines.every(l => !l.code)
+  const isCode = (lines: CardLine[]) => lines.every(l => l.chart === undefined && l.code)
+
+  return { files, linesOf, block, text, shapesOf, isDrawn, isCode }
+}
+
+test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows; anything else, or raw, as code', async ($, on) => {
+  type Line = CardLine
+  const { files, linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
   // The boxes (outlines in the first colour, in the order of the nodes) as [left, top, right, bottom] in cells; the arrows' lines and heads.
   const boxes = (lines: Line[]) =>
     shapesOf(lines).filter(s => s[0] === 'p' && s[2] === 0).map(s => {
@@ -2051,7 +2059,7 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
 
   // Not a flowchart this draws: the block is code, as written (the fence lines left out), like any block.
   const bad = [
-    block('sequenceDiagram', 'A->>B: hi'), // another diagram
+    block('erDiagram', 'A ||--o{ B : has'), // another diagram
     block('flowchart TD', 'subgraph one', 'A --> B', 'end'), // a subgraph
     block('flowchart TD', 'A --> B', 'style A fill:#f00'), // a style
     block('flowchart TD', 'A --> B', 'classDef x fill:#f00'),
@@ -2088,6 +2096,118 @@ test('/ecm copy card rendered: a mermaid flowchart is drawn as boxes and arrows;
   await runEcm($, 'copy card rendered')
   expect(files.get('/tmp/ecm-c/card.js')).toContain("k === 'f'")
   expect(isCode(await linesOf('```js\nflowchart TD\nA --> B\n```\n```mermaidx\nflowchart TD\nA --> B\n```'))).toBe(true)
+})
+
+test('/ecm copy card rendered: a mermaid sequence diagram is drawn as boxes, life lines and arrows; anything else as code', async ($, on) => {
+  const { linesOf, block, text, shapesOf, isDrawn, isCode } = await cardLines($, on)
+  const points = (lines: CardLine[], color: number) => shapesOf(lines).filter(s => s[0] === 'p' && s[2] === color).map(s => s[1] as number[][])
+  const boxOf = (ps: number[][]) => [Math.min(...ps.map(q => q[0]!)), Math.min(...ps.map(q => q[1]!)), Math.max(...ps.map(q => q[0]!)), Math.max(...ps.map(q => q[1]!))] as const
+  const rowOf = (lines: CardLine[], word: string) => lines.findIndex(l => l.cs.map(c => c[0]).join('').includes(word))
+  const colOf = (lines: CardLine[], word: string) => lines[rowOf(lines, word)]!.cs.find(c => c[0] === word[0])![1]
+
+  // Boxes for the participants (an actor rounded), a dotted life line from each, an arrow for each message and a head for most.
+  const lines = await linesOf(block('sequenceDiagram', 'actor U as 사용자', 'participant W as Web App', 'U->>W: 로그인', 'W-->>U: 토큰', 'U->W: 열기', 'U-xW: 취소', 'W--)U: 알림'))
+  expect(isDrawn(lines)).toBe(true)
+  const people = points(lines, 0)
+  expect(people.length).toBe(2)
+  expect(people[0]!.length).toBeGreaterThan(5) // rounded
+  expect(people[1]!.length).toBe(5)
+  expect(points(lines, 9).length).toBe(3 + 1) // 4 solid or open lines: ->>, ->, -x, and the open head of --) (the dotted ones are dashes)
+  expect(shapesOf(lines).filter(s => s[0] === 'f').length).toBe(2) // ->> and -->>
+  const life = shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 8 && s[1] === s[3])
+  expect(new Set(life.map(s => s[1])).size).toBe(2) // two life lines
+  expect(life.length).toBeGreaterThan(20) // dotted
+  for (const box of people.map(boxOf)) expect(new Set(life.map(s => s[1] as number)).has((box[0] + box[2]) / 2)).toBe(true) // each at its box's middle
+  expect(shapesOf(lines).filter(s => s[0] === 'l' && s[5] === 9 && s[1] !== s[3] && s[2] !== s[4]).length).toBe(2) // the cross of -x
+  expect(text(lines)).toContain('사용자')
+  expect(text(lines)).toContain('WebApp')
+  expect(lines.flatMap(l => l.cs).filter(c => c[0] === '사').every(c => c[2] === 2)).toBe(true)
+  expect(lines.slice(1).every(l => l.chart === undefined && l.pad === true)).toBe(true)
+  expect(lines.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  // The order written is the order down the page; the text of an arrow sits above it, between its two life lines.
+  const order = ['로그인', '토큰', '열기', '취소', '알림'].map(word => rowOf(lines, word))
+  expect([...order].sort((a, b) => a - b)).toEqual(order)
+  expect(new Set(order).size).toBe(5)
+  const [x0, x1] = [...new Set(life.map(s => s[1] as number))].sort((a, b) => a - b)
+  expect(colOf(lines, '로그인')).toBeGreaterThan(x0!)
+  expect(colOf(lines, '로그인') + 6).toBeLessThan(x1!)
+
+  // Participants are made when first used, in that order; a declared one keeps its place and its alias.
+  const made = await linesOf(block('sequenceDiagram', 'B->>A: one', 'participant C', 'A->>C: two'))
+  expect(points(made, 0).length).toBe(3)
+  expect(colOf(made, 'B')).toBeLessThan(colOf(made, 'A'))
+  expect(colOf(made, 'A')).toBeLessThan(colOf(made, 'C'))
+  // autonumber numbers the messages; `;` and `<br>` break lines; a comment, activate and deactivate are left out; the words are case-free.
+  const numbered = await linesOf(block('SequenceDiagram;', '%% a comment', 'autonumber', 'A->>B: x; B-->>A: y<br>z', 'activate B', 'deactivate B', 'A->>B: w'))
+  expect(isDrawn(numbered)).toBe(true)
+  expect(text(numbered)).toContain('1.x')
+  expect(text(numbered)).toContain('2.y')
+  expect(text(numbered)).toContain('3.w')
+  expect(rowOf(numbered, 'z')).toBe(rowOf(numbered, '2.y') + 1)
+  // A message to itself is a loop beside the life line, its text to the right; the head points back at the line.
+  const self = await linesOf(block('sequenceDiagram', 'A->>B: go', 'B->>B: 검증'))
+  expect(isDrawn(self)).toBe(true)
+  expect(shapesOf(self).filter(s => s[0] === 'f').length).toBe(2)
+  expect(colOf(self, '검증')).toBeGreaterThan(Math.max(...shapesOf(self).filter(s => s[0] === 'l' && s[5] === 8).map(s => s[1] as number)))
+
+  // Notes: a box (with a patch under it, so that no life line strikes the words) over a life line, over two, left of, right of.
+  const notes = await linesOf(block('sequenceDiagram', 'A->>B: hi', 'Note over A,B: 둘 다', 'Note over A: 하나', 'Note right of B: 오른쪽', 'Note left of A: 왼쪽'))
+  expect(isDrawn(notes)).toBe(true)
+  const noteBoxes = points(notes, 9).filter(ps => ps.length === 5).map(boxOf)
+  expect(noteBoxes.length).toBe(4)
+  expect(shapesOf(notes).filter(s => s[0] === 'r' && s[5] === 10).length).toBeGreaterThanOrEqual(4)
+  const [a, b] = [...new Set(shapesOf(notes).filter(s => s[0] === 'l' && s[5] === 8 && s[1] === s[3]).map(s => s[1] as number))].sort((p, q) => p - q)
+  expect(noteBoxes[0]![0]).toBeLessThan(a!) // over A,B reaches past both
+  expect(noteBoxes[0]![2]).toBeGreaterThan(b!)
+  expect(noteBoxes[3]![2]).toBeLessThan(a!) // left of A, wholly to its left
+  expect(noteBoxes[2]![0]).toBeGreaterThan(b!) // right of B, wholly to its right
+  expect(Math.min(...noteBoxes.map(box => box[0]))).toBeGreaterThanOrEqual(0)
+  expect(notes.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+
+  // A long text is wrapped when the diagram would be wider than the card; too long a text, or too many, is code.
+  const long = (n: number) => '아주 긴 설명이 붙은 메시지의 글 '.repeat(n)
+  const wrapped = await linesOf(block('sequenceDiagram', 'participant A', 'participant B', 'participant C', 'participant D', `A->>D: ${long(2)}`, `D->>A: ${long(1)}`))
+  expect(isDrawn(wrapped)).toBe(true)
+  expect(wrapped.every(l => l.cs.every(c => c[1] + c[2] <= 80))).toBe(true)
+  expect(text(wrapped)).toContain('글아주|긴설명') // the first text is cut into two lines
+
+  // What is not drawn stays code, as written: blocks (loop alt opt par critical break rect box), a title, create and destroy, links, `+`
+  // and `-` after an arrow, notes over three, a bare arrow, a wrong arrow, a text of four lines, 9 participants, 41 messages, wider than
+  // the card, and nothing in it.
+  const bad = [
+    block('sequenceDiagram', 'A->>B: x', 'loop every day', 'B->>A: y', 'end'),
+    block('sequenceDiagram', 'A->>B: x', 'alt ok', 'B->>A: y', 'else no', 'B->>A: z', 'end'),
+    block('sequenceDiagram', 'opt maybe', 'A->>B: x', 'end'),
+    block('sequenceDiagram', 'par a', 'A->>B: x', 'and b', 'A->>C: y', 'end'),
+    block('sequenceDiagram', 'critical c', 'A->>B: x', 'end'),
+    block('sequenceDiagram', 'rect rgb(0,0,0)', 'A->>B: x', 'end'),
+    block('sequenceDiagram', 'box Group', 'participant A', 'end', 'A->>B: x'),
+    block('sequenceDiagram', 'title Login', 'A->>B: x'),
+    block('sequenceDiagram', 'create participant C', 'A->>C: x'),
+    block('sequenceDiagram', 'A->>B: x', 'destroy B'),
+    block('sequenceDiagram', 'link A: Docs @ https://example.com', 'A->>B: x'),
+    block('sequenceDiagram', 'A->>+B: x', 'B-->>-A: y'),
+    block('sequenceDiagram', 'Note over A,B,C: x', 'A->>B: y'),
+    block('sequenceDiagram', 'Note over A,A: x', 'A->>B: y'),
+    block('sequenceDiagram', 'A->>B:'),
+    block('sequenceDiagram', 'A->>B'),
+    block('sequenceDiagram', 'A=>B: x'),
+    block('sequenceDiagram', 'A <<->> B: x'),
+    block('sequenceDiagram', 'participant A as'),
+    block('sequenceDiagram', 'A->>B: 1<br>2<br>3<br>4'),
+    block('sequenceDiagram', ...Array.from({ length: 9 }, (_, i) => `P${i}->>P${i + 1}: x`)),
+    block('sequenceDiagram', ...Array.from({ length: 41 }, () => 'A->>B: x')),
+    block('sequenceDiagram', ...'ABCDE'.split('').map(id => `participant ${id} as ${'w'.repeat(16)}`), 'A->>E: x'), // wider than the card even wrapped
+    block('sequenceDiagram'),
+    block('sequenceDiagram', 'participant A'),
+  ]
+  for (const one of bad) expect([one, isCode(await linesOf(one))]).toEqual([one, true])
+  expect((await linesOf(bad[0]!)).map(l => l.cs.map(c => c[0]).join(''))).toEqual(['sequenceDiagram', 'A->>B:x', 'loopeveryday', 'B->>A:y', 'end'])
+  // Another kind of mermaid block is code, as before (until this draws it), and flowcharts are as ever.
+  expect(isCode(await linesOf(block('pie', '"a": 1')))).toBe(true)
+  expect(isDrawn(await linesOf(block('flowchart TD', 'A --> B')))).toBe(true)
+  await runEcm($, 'copy card raw')
+  expect(isCode(await linesOf(block('sequenceDiagram', 'A->>B: x')))).toBe(true)
 })
 
 // ecm is for the terminal. On Claude Desktop, in an editor, on a phone or in a headless run it registers no command, says nothing

@@ -888,7 +888,7 @@ const cardChart = (body: string[]): Card['lines'] | undefined => {
 //   ```
 //
 // Anything else is not drawn: the block stays code, as written (subgraph, style, classDef, click, `&`, `-- text -->`, other shapes
-// and arrows, an edge from a node to itself, other diagrams such as sequenceDiagram, more than 24 nodes or 40 arrows, a label of more
+// and arrows, an edge from a node to itself, other diagrams such as erDiagram, more than 24 nodes or 40 arrows, a label of more
 // than four lines, a chart that does not fit the card's width). The layout is plain layers: a node's layer is its longest path from a
 // start (an arrow that closes a loop points back), the order in a layer is swept to cut crossings, and an arrow leaves a node's middle,
 // runs along a track in the gap between layers and enters the next node's middle. The script draws the lines (CHART_JS), the words are
@@ -902,6 +902,8 @@ const FLOW_ARROWS: Record<string, [FlowEdge['line'], boolean]> = {
 }
 const FLOW_WORDS = new Set(['subgraph', 'end', 'style', 'classDef', 'class', 'click', 'linkStyle', 'direction'])
 const FLOW_MAX = { nodes: 24, edges: 40, lines: 4, room: 18, rows: 120 }
+// A text of a diagram: its `<br>` are line breaks.
+const words = (text: string) => text.trim().replace(/<br\s*\/?>/gi, '\n').trim()
 
 const parseFlow = (body: string[]): Flow | undefined => {
   const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
@@ -910,7 +912,6 @@ const parseFlow = (body: string[]): Flow | undefined => {
   const dir = (head[1] ?? 'TB').toUpperCase().replace('TD', 'TB') as Flow['dir']
   const nodes = new Map<string, Flow['nodes'][number]>()
   const edges: FlowEdge[] = []
-  const words = (text: string) => text.trim().replace(/<br\s*\/?>/gi, '\n').trim()
 
   // A node at the start of `s` (and its shape and text when it has them); gives its id and what follows.
   const readNode = (s: string): [string, string] | undefined => {
@@ -1004,6 +1005,59 @@ const wrapLabel = (label: string, room: number) =>
 
     return out
   })
+
+// A small filled triangle at the end of a line, which stops at its base.
+const arrowHead = (shapes: Shape[], line: number[][], color: number) => {
+  const tip = line.at(-1)!
+  const from = line.at(-2)!
+  const dx = Math.sign(tip[0]! - from[0]!)
+  const dy = Math.sign(tip[1]! - from[1]!)
+  const len = dx !== 0 ? 0.9 : 0.55
+  line[line.length - 1] = [tip[0]! - dx * len, tip[1]! - dy * len]
+  shapes.push(['f', dx !== 0
+    ? [tip, [tip[0]! - dx * len, tip[1]! - 0.28], [tip[0]! - dx * len, tip[1]! + 0.28]]
+    : [tip, [tip[0]! - 0.45, tip[1]! - dy * len], [tip[0]! + 0.45, tip[1]! - dy * len]], color])
+}
+
+// A line along points: solid, thick, or dotted (many short strokes).
+const stroke = (shapes: Shape[], line: number[][], style: FlowEdge['line'], color: number) => {
+  const width = style === 'thick' ? 2.6 : 1.3
+  if (style !== 'dotted') {
+    shapes.push(['p', line, color, width])
+
+    return
+  }
+  line.slice(1).forEach(([x2, y2], i) => {
+    const [x1, y1] = line[i]!
+    const length = Math.hypot(x2! - x1!, y2! - y1!)
+    const unit = y1 === y2 ? 0.6 : 0.3
+    for (let s = 0; s < length; s += 2 * unit) {
+      const f = (v: number) => v / length
+      shapes.push(['l', x1! + (x2! - x1!) * f(s), y1! + (y2! - y1!) * f(s), x1! + (x2! - x1!) * f(Math.min(s + unit, length)), y1! + (y2! - y1!) * f(Math.min(s + unit, length)), color, width])
+    }
+  })
+}
+
+// The outline of a box of `w` by `h` cells at (bx, by): a line through the middle of the cells along its edge.
+const boxShape = (shape: FlowShape, bx: number, by: number, w: number, h: number): number[][] => {
+  const l = bx + 0.5
+  const r = bx + w - 0.5
+  const t = by + 0.5
+  const b = by + h - 0.5
+  const cx = (l + r) / 2
+  const cy = (t + b) / 2
+  if (shape === 'diamond') return [[cx, t], [r, cy], [cx, b], [l, cy], [cx, t]]
+  if (shape === 'circle') return Array.from({ length: 33 }, (_, s) => [cx + ((r - l) / 2) * Math.cos((s * Math.PI) / 16), cy + ((b - t) / 2) * Math.sin((s * Math.PI) / 16)])
+  if (shape === 'round') {
+    const corner = (px: number, py: number, from: number) =>
+      Array.from({ length: 5 }, (_, s) => [px + Math.cos(((from + 22.5 * s) * Math.PI) / 180), py + 0.5 * Math.sin(((from + 22.5 * s) * Math.PI) / 180)])
+    const out = [...corner(r - 1, t + 0.5, -90), ...corner(r - 1, b - 0.5, 0), ...corner(l + 1, b - 0.5, 90), ...corner(l + 1, t + 0.5, 180)]
+
+    return [...out, out[0]!]
+  }
+
+  return [[l, t], [r, t], [r, b], [l, b], [l, t]]
+}
 
 // An item of the layout: a node (the first ones, as the block lists them) or the point where a long arrow passes a layer. Its box is
 // `w` by `h` cells, `b` its place across the layers.
@@ -1161,7 +1215,7 @@ const cardFlow = (body: string[]): Card['lines'] | undefined => {
   const EDGE = 9
   const NODE = 0
   const labelled: { row: number; col: number; width: number }[] = []
-  const words: { row: number; col: number; text: string }[] = [] // written after every line, so that no line strikes a label out
+  const tags: { row: number; col: number; text: string }[] = [] // written after every line, so that no line strikes a label out
   chains.forEach((chain, k) => {
     const e = le[k]!
     const first = chain[0]!
@@ -1177,30 +1231,8 @@ const cardFlow = (body: string[]): Card['lines'] | undefined => {
     pts.push([where(lastItem) + 0.5, mid(lastItem)])
     let line = pts.map(([p, q]) => put2(xy(p, q))).filter((pt, i, all) => i === 0 || pt[0] !== all[i - 1]![0] || pt[1] !== all[i - 1]![1])
     if (e.rev) line = line.reverse()
-    // The head is a small triangle at the end; the line stops at its base.
-    const tip = line.at(-1)!
-    const from = line.at(-2)!
-    const dx = Math.sign(tip[0]! - from[0]!)
-    const dy = Math.sign(tip[1]! - from[1]!)
-    const len = dx !== 0 ? 0.9 : 0.55
-    if (e.arrow) {
-      line[line.length - 1] = [tip[0]! - dx * len, tip[1]! - dy * len]
-      shapes.push(['f', dx !== 0
-        ? [tip, [tip[0]! - dx * len, tip[1]! - 0.28], [tip[0]! - dx * len, tip[1]! + 0.28]]
-        : [tip, [tip[0]! - 0.45, tip[1]! - dy * len], [tip[0]! + 0.45, tip[1]! - dy * len]], EDGE])
-    }
-    const width = e.line === 'thick' ? 2.6 : 1.3
-    if (e.line === 'dotted') {
-      line.slice(1).forEach(([x2, y2], i) => {
-        const [x1, y1] = line[i]!
-        const length = Math.hypot(x2! - x1!, y2! - y1!)
-        const unit = y1 === y2 ? 0.6 : 0.3
-        for (let s = 0; s < length; s += 2 * unit) {
-          const f = (v: number) => v / length
-          shapes.push(['l', x1! + (x2! - x1!) * f(s), y1! + (y2! - y1!) * f(s), x1! + (x2! - x1!) * f(Math.min(s + unit, length)), y1! + (y2! - y1!) * f(Math.min(s + unit, length)), EDGE, width])
-        }
-      })
-    } else shapes.push(['p', line, EDGE, width])
+    if (e.arrow) arrowHead(shapes, line, EDGE)
+    stroke(shapes, line, e.line, EDGE)
 
     // The label sits on the last stretch of the line, on a patch of the card's colour (and moves aside for one already there).
     const text = labelOf(units.find(x => x.k === k && x.q === lastItem)!)
@@ -1212,36 +1244,215 @@ const cardFlow = (body: string[]): Card['lines'] | undefined => {
     let col = Math.max(0, Math.min(CARD_COLS - w, Math.round(cx! - w / 2)))
     while (labelled.some(l => l.row === row && col < l.col + l.width + 1 && l.col < col + w + 1) && col + w < CARD_COLS) col++
     labelled.push({ row, col, width: w })
-    words.push({ row, col, text })
+    tags.push({ row, col, text })
   })
-  for (const { row, col, text } of words) tag(row, col, text)
+  for (const { row, col, text } of tags) tag(row, col, text)
 
   // The boxes, and the words in them.
   items.slice(0, n).forEach((it, i) => {
     const [x0, y0] = xy(where(i), items[i]!.b)
     const bx = flow.dir === 'RL' ? W - x0 - it.w : x0
     const by = fy(flow.dir === 'BT' ? y0 + it.h : y0) // fy turns a point, a box turns by its far edge
-    const l = bx + 0.5
-    const r = bx + it.w - 0.5
-    const t = by + 0.5
-    const b = by + it.h - 0.5
-    const cx = (l + r) / 2
-    const cy = (t + b) / 2
-    let shape: number[][]
-    if (it.shape === 'diamond') shape = [[cx, t], [r, cy], [cx, b], [l, cy], [cx, t]]
-    else if (it.shape === 'circle') shape = Array.from({ length: 33 }, (_, s) => [cx + ((r - l) / 2) * Math.cos((s * Math.PI) / 16), cy + ((b - t) / 2) * Math.sin((s * Math.PI) / 16)])
-    else if (it.shape === 'round') {
-      const corner = (px: number, py: number, from: number) =>
-        Array.from({ length: 5 }, (_, s) => [px + Math.cos(((from + 22.5 * s) * Math.PI) / 180), py + 0.5 * Math.sin(((from + 22.5 * s) * Math.PI) / 180)])
-      shape = [...corner(r - 1, t + 0.5, -90), ...corner(r - 1, b - 0.5, 0), ...corner(l + 1, b - 0.5, 90), ...corner(l + 1, t + 0.5, 180)]
-      shape.push(shape[0]!)
-    } else shape = [[l, t], [r, t], [r, b], [l, b], [l, t]]
-    shapes.push(['p', shape, NODE, 1.3])
+    shapes.push(['p', boxShape(it.shape, bx, by, it.w, it.h), NODE, 1.3])
     it.text.forEach((text, s) => put(Math.round(by + 1 + s), bx + Math.floor((it.w - cells(text)) / 2), text))
   })
   fit(H + top)
 
   return finish()
+}
+
+// A sequence diagram: a fenced block whose info string is `mermaid` and whose first line is `sequenceDiagram`, drawn as a box for each
+// participant with a dotted life line down from it, an arrow for each message and a box for each note, in the order written.
+//
+//   ```mermaid
+//   sequenceDiagram
+//   autonumber                          numbers the messages ("1. text")
+//   participant A as Alice              participant A  actor A  (an actor is a rounded box); others are made when first used
+//   A->>B: Hello                        ->> -->> (solid, dotted, a filled head)  -> --> (no head)  -x --x (a cross)  -) --) (an open head)
+//   B-->>A: Hi<br>there                 A->>A: to itself: a loop on the right
+//   Note over A,B: text                 Note over A: text   Note left of A: text   Note right of A: text
+//   activate A                          activate and deactivate are read and left out
+//   ```
+//
+// Anything else is not drawn: the block stays code, as written (loop, alt, opt, par, critical, break, rect, box, title, create, destroy,
+// links, `+`/`-` after an arrow, notes over more than two, an arrow or a note with no text, more than 8 participants or 40 messages and
+// notes, a text of more than three lines, a diagram wider than the card). A long text is wrapped when the diagram is too wide.
+type SeqHead = 'filled' | 'none' | 'cross' | 'open'
+type SeqEvent =
+  | { kind: 'msg'; from: string; to: string; text: string; dotted: boolean; head: SeqHead }
+  | { kind: 'note'; at: 'over' | 'left' | 'right'; ids: string[]; text: string }
+type Seq = { people: { id: string; label: string; actor: boolean }[]; events: SeqEvent[] }
+const SEQ_ARROWS: Record<string, [boolean, SeqHead]> = {
+  '-->>': [true, 'filled'], '->>': [false, 'filled'], '-->': [true, 'none'], '->': [false, 'none'],
+  '--x': [true, 'cross'], '-x': [false, 'cross'], '--)': [true, 'open'], '-)': [false, 'open'],
+}
+const SEQ_MAX = { people: 8, events: 40, lines: 3 }
+
+const parseSeq = (body: string[]): Seq | undefined => {
+  const src = body.map(line => line.trim()).filter(line => line !== '' && !line.startsWith('%%'))
+  if (!/^sequenceDiagram\s*;?$/i.test(src[0] ?? '')) return undefined
+  const people = new Map<string, Seq['people'][number]>()
+  const events: SeqEvent[] = []
+  let numbered = false
+  let count = 0
+  const person = (id: string) => {
+    if (!people.has(id)) people.set(id, { id, label: id, actor: false })
+
+    return id
+  }
+  const ID = '([\\p{L}\\p{N}_]+)'
+  const arrows = Object.keys(SEQ_ARROWS).sort((a, b) => b.length - a.length).map(a => a.replace(/\)/g, '\\)')).join('|')
+  const message = new RegExp(`^${ID}\\s*(${arrows})\\s*${ID}\\s*:\\s*(.+)$`, 'u')
+  for (const line of src.slice(1)) {
+    for (const part of line.split(';')) {
+      const s = part.trim()
+      if (s === '') continue
+      let m: RegExpExecArray | null
+      if (/^autonumber$/i.test(s)) numbered = true
+      else if ((m = new RegExp(`^(participant|actor)\\s+${ID}(?:\\s+as\\s+(.+))?$`, 'iu').exec(s)) !== null) {
+        const label = words(m[3] ?? '')
+        people.set(m[2]!, { id: m[2]!, label: label === '' ? m[2]! : label, actor: m[1]!.toLowerCase() === 'actor' })
+      } else if (new RegExp(`^(?:de)?activate\\s+${ID}$`, 'iu').test(s)) continue
+      else if ((m = message.exec(s)) !== null) {
+        const [dotted, head] = SEQ_ARROWS[m[2]!]!
+        const text = words(m[4]!)
+        events.push({ kind: 'msg', from: person(m[1]!), to: person(m[3]!), text: numbered ? `${++count}. ${text}` : text, dotted, head })
+      } else if ((m = new RegExp(`^note\\s+(over\\s+${ID}(?:\\s*,\\s*${ID})?|(left|right)\\s+of\\s+${ID})\\s*:\\s*(.+)$`, 'iu').exec(s)) !== null) {
+        const side = m[4]?.toLowerCase() as 'left' | 'right' | undefined
+        const ids = (side === undefined ? [m[2]!, m[3]] : [m[5]]).filter((id): id is string => id !== undefined)
+        events.push({ kind: 'note', at: side ?? 'over', ids: ids.map(person), text: words(m[6]!) })
+      } else return undefined
+    }
+  }
+  if (events.length === 0 || events.length > SEQ_MAX.events || people.size > SEQ_MAX.people) return undefined
+  if (events.some(e => e.kind === 'note' && e.ids.length === 2 && e.ids[0] === e.ids[1])) return undefined
+
+  return { people: [...people.values()], events }
+}
+
+// The lines of the card for a sequence diagram (see `Seq`), or undefined when it is not one this draws or does not fit the card.
+const cardSeq = (body: string[]): Card['lines'] | undefined => {
+  const seq = parseSeq(body)
+  if (seq === undefined) return undefined
+  const m = seq.people.length
+  const index = new Map(seq.people.map((p, i) => [p.id, i] as const))
+  const boxes = seq.people.map(p => {
+    const text = wrapLabel(p.label, 16)
+    const w = Math.max(1, ...text.map(cells)) + 4
+
+    return { text, w: w + (w % 2) }
+  })
+  if (boxes.some(b => b.text.length > SEQ_MAX.lines)) return undefined
+  const head = Math.max(...boxes.map(b => b.text.length)) + 2
+  const even = (n: number) => n + (n % 2)
+
+  // A long text is wrapped (to 36, then 24, then 14 cells) when the diagram is wider than the card.
+  for (const room of [36, 24, 14]) {
+    const texts = seq.events.map(e => wrapLabel(e.text, room))
+    if (texts.some(t => t.length > SEQ_MAX.lines)) return undefined
+    const tw = texts.map(t => Math.max(...t.map(cells)))
+
+    // Where the life lines go: the gaps between them, as wide as the boxes, texts and notes between and beside need.
+    const gap = Array.from({ length: m - 1 }, (_, i) => Math.ceil((boxes[i]!.w + boxes[i + 1]!.w) / 2) + 2)
+    const spans: [number, number, number][] = []
+    const toRight = boxes.map(b => b.w / 2) // what is wanted to the right of a life line, to the card's edge
+    let toLeft = boxes[0]!.w / 2
+    const wide = (i: number, need: number) => {
+      if (i < m - 1) gap[i] = Math.max(gap[i]!, need)
+      else toRight[i] = Math.max(toRight[i]!, need)
+    }
+    seq.events.forEach((e, k) => {
+      const ids = e.kind === 'msg' ? [e.from, e.to] : e.ids
+      const [i, j] = ids.map(id => index.get(id)!).sort((a, b) => a - b) as [number, number]
+      const nw = even(tw[k]! + 4)
+      if (e.kind === 'msg') {
+        if (i !== j) spans.push([i, j, tw[k]! + 3])
+        else wide(i, tw[k]! + 7)
+      } else if (e.at === 'over' && i !== j) {
+        spans.push([i, j, nw - 4])
+        if (i === 0) toLeft = Math.max(toLeft, 2)
+        toRight[j] = Math.max(toRight[j]!, 2)
+      } else if (e.at === 'over') {
+        if (i === 0) toLeft = Math.max(toLeft, nw / 2)
+        else gap[i - 1] = Math.max(gap[i - 1]!, nw / 2 + 2)
+        wide(i, nw / 2 + 2)
+      } else if (e.at === 'right') wide(i, nw + 4)
+      else if (i === 0) toLeft = Math.max(toLeft, nw + 2)
+      else gap[i - 1] = Math.max(gap[i - 1]!, nw + 4)
+    })
+    spans.sort((a, b) => a[1] - a[0] - (b[1] - b[0]))
+    for (const [i, j, need] of spans) {
+      const have = gap.slice(i, j).reduce((sum, g) => sum + g, 0)
+      if (have < need) gap[j - 1] = gap[j - 1]! + need - have
+    }
+    const xs = [toLeft]
+    gap.forEach(g => xs.push(xs.at(-1)! + g))
+    const W = Math.max(...xs.map((x, i) => x + toRight[i]!))
+    if (W > CARD_COLS) continue
+
+    // Down the page: a blank line, then each message (its text, then its arrow) or note.
+    let row = 1 + head
+    const at = seq.events.map((e, k) => {
+      const first = ++row
+      row += e.kind === 'note' ? texts[k]!.length + 2 : e.from === e.to ? Math.max(texts[k]!.length, 2) : texts[k]!.length + 1
+
+      return first
+    })
+    const end = row + 1
+    if (end > FLOW_MAX.rows) return undefined
+
+    const { shapes, put, fit, tag, finish } = canvas()
+    const EDGE = 9
+    const LIFE = 8
+    boxes.forEach((box, i) => {
+      shapes.push(['p', boxShape(seq.people[i]!.actor ? 'round' : 'rect', xs[i]! - box.w / 2, 1, box.w, head), 0, 1.3])
+      box.text.forEach((text, s) => put(2 + Math.floor((head - 2 - box.text.length) / 2) + s, xs[i]! - box.w / 2 + Math.floor((box.w - cells(text)) / 2), text))
+      stroke(shapes, [[xs[i]!, head + 0.5], [xs[i]!, end - 0.5]], 'dotted', LIFE)
+    })
+    seq.events.forEach((e, k) => {
+      const r = at[k]!
+      const lines = texts[k]!
+      if (e.kind === 'note') {
+        const [i, j] = e.ids.map(id => index.get(id)!).sort((a, b) => a - b) as [number, number]
+        const width = e.at === 'over' ? Math.max(xs[j]! - xs[i]! + 4, even(tw[k]! + 4)) : even(tw[k]! + 4)
+        const x = e.at === 'over' ? Math.round((xs[i]! + xs[j]!) / 2 - width / 2) : e.at === 'right' ? xs[i]! + 2 : xs[i]! - 2 - width
+        shapes.push(['r', x, r, width, lines.length + 2, 10], ['p', boxShape('rect', x, r, width, lines.length + 2), EDGE, 1.3])
+        lines.forEach((text, s) => put(r + 1 + s, x + Math.floor((width - cells(text)) / 2), text))
+
+        return
+      }
+      const a = xs[index.get(e.from)!]!
+      const b = xs[index.get(e.to)!]!
+      const self = a === b
+      const y = self ? r + 0.5 : r + lines.length + 0.5
+      const line = self ? [[a, y], [a + 3.5, y], [a + 3.5, y + 1], [a, y + 1]] : [[a, y], [b, y]]
+      const tip = line.at(-1)!
+      const dx = Math.sign(tip[0]! - line.at(-2)![0]!)
+      if (e.head === 'filled') arrowHead(shapes, line, EDGE)
+      else if (e.head === 'cross') {
+        const cx = tip[0]! - dx * 0.7
+        line[line.length - 1] = [cx, tip[1]!]
+        shapes.push(['l', cx - 0.4, tip[1]! - 0.3, cx + 0.4, tip[1]! + 0.3, EDGE, 1.3], ['l', cx - 0.4, tip[1]! + 0.3, cx + 0.4, tip[1]! - 0.3, EDGE, 1.3])
+      } else if (e.head === 'open') shapes.push(['p', [[tip[0]! - dx * 0.9, tip[1]! - 0.32], tip, [tip[0]! - dx * 0.9, tip[1]! + 0.32]], EDGE, 1.3])
+      stroke(shapes, line, e.dotted ? 'dotted' : 'solid', EDGE)
+      lines.forEach((text, s) => {
+        if (self) put(r + s, a + 5, text)
+        else tag(r + s, Math.round((a + b) / 2 - cells(text) / 2), text)
+      })
+    })
+    fit(end)
+
+    return finish()
+  }
+
+  return undefined
+}
+
+// A mermaid block: the diagram its first line names (see `Flow`, `Seq`), or undefined when it is not one this draws.
+const cardMermaid = (body: string[]): Card['lines'] | undefined => {
+  const kind = /^[\w-]+/.exec(body.map(line => line.trim()).find(line => line !== '' && !line.startsWith('%%')) ?? '')?.[0].toLowerCase()
+
+  return kind === 'sequencediagram' ? cardSeq(body) : kind === 'flowchart' || kind === 'graph' ? cardFlow(body) : undefined
 }
 
 // The card's lines. `rendered` reads the markdown (see `cardBlock` and `inlineChars`); not rendered, every character is drawn as
@@ -1257,7 +1468,7 @@ const cardSpec = (text: string, side: 'left' | 'right', rendered = false): Card 
       let end = i + 1
       while (end < src.length && !/^\s*(?:```|~~~)/.test(src[end]!)) end++
       const body = src.slice(i + 1, end)
-      const chart = drawing[1]!.toLowerCase() === 'chart' ? cardChart(body) : cardFlow(body)
+      const chart = drawing[1]!.toLowerCase() === 'chart' ? cardChart(body) : cardMermaid(body)
       if (chart !== undefined) {
         rows.push(...chart)
         i = end

@@ -301,8 +301,38 @@ sits at the line's far end). Hangul labels are two cells wide as everywhere.
 
 Anything else is drawn as code, as written: `subgraph`, `style`, `classDef`, `click`, `direction`, `A & B`, `-- text -->`, other shapes
 (`[[ ]]`, `[( )]`, `([ ])`, `{{ }}`, `>]`) and arrows (`<-->`, `--o`, `---->`), an arrow from a node to itself, other diagrams
-(`sequenceDiagram`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
+(`erDiagram`, `gantt`…), more than 24 nodes or 40 arrows, and a chart wider than the card's 80 cells (a long row of boxes in `LR`).
 `raw` mode draws every `mermaid` block as code too.
+
+## Sequence diagrams in cards
+
+A `mermaid` block whose first line is `sequenceDiagram` is drawn as a box for each participant with a dotted life line down from it, an
+arrow for each message and a box for each note, in the order written.
+
+````markdown
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant S as Server
+  U->>S: Log in
+  Note right of S: Check the password
+  S-->>U: Token
+```
+````
+
+| Syntax | Meaning |
+| --- | --- |
+| `participant A` · `participant A as Alice` · `actor A` | A participant (an actor is a rounded box); one not declared is made when first used. |
+| `->>` · `-->>` | A message: solid or dotted, with a filled head. |
+| `->` · `-->` · `-x` · `--x` · `-)` · `--)` | No head, a cross, an open head. `A->>A: text` is a loop beside the life line. |
+| `Note over A,B: text` · `Note over A: …` · `Note left of A: …` · `Note right of A: …` | A note. |
+| `autonumber` · `activate A` · `deactivate A` · `<br>` · `;` · `%% comment` | `autonumber` numbers the messages (`1. text`); activate and deactivate are read and left out. |
+
+A long text is wrapped when the diagram would be wider than the card. Anything else is drawn as code, as written: `loop`, `alt`, `opt`,
+`par`, `critical`, `break`, `rect`, `box`, `title`, `create`, `destroy`, `link`, `+` or `-` after an arrow, notes over three
+participants, a message with no text, more than 8 participants or 40 messages and notes, a text of more than three lines, a diagram
+wider than the card.
 
 ## Known limits
 
